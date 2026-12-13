@@ -256,5 +256,113 @@ void main() {
       expect(report.insights, contains(SleepInsightCode.lowDeepPossibleStrictFilter));
       expect(report.insights, contains(SleepInsightCode.elevatedFirstHalfHr));
     });
+
+    test('Does not report fake ACC motion telemetry for 1Hz HR-only offline sessions', () {
+      final t0 = DateTime(2026, 11, 16, 0, 0);
+      final epochs = List.generate(120, (i) {
+        return SleepEpoch(
+          sessionId: 'hr_only_diag',
+          timestamp: t0.add(Duration(seconds: i * 30)),
+          stage: i < 20 ? SleepStage.deep : SleepStage.light,
+          meanHr: i < 20 ? 54.0 : 58.0,
+          rmssd: 0.0,
+          movementIndex: i == 50 ? 0.14 : 0.005, // Surrogate HR spike, NOT real ACC
+        );
+      });
+
+      final session = SleepSession(
+        id: 'hr_only_diag',
+        startTime: t0,
+        endTime: t0.add(const Duration(minutes: 60)),
+        durationMinutes: 60,
+        wakeMinutes: 0,
+        remMinutes: 0,
+        lightMinutes: 50,
+        deepMinutes: 10,
+        restingHr: 54.0,
+        avgRmssd: 0.0,
+        recoveryScore: 76,
+        dataSource: SleepSession.sourceOfflineHrOnly,
+      );
+
+      final report = SleepDiagnosticsAnalyzer.analyze(session, epochs);
+      expect(report.hasMotionTelemetry, isFalse);
+      expect(report.hrNadirTime, isNotNull);
+      expect(report.insights, contains(SleepInsightCode.napDetectedNote));
+    });
+  });
+
+  group('v2 RecoveryScoreCalculator Balance, Nap & ΔRHR Tests', () {
+    test('Penalizes 0% Deep sleep even when REM is high (independent balance)', () {
+      final imbalanced = RecoveryScoreCalculator.calculate(
+        durationMinutes: 480,
+        deepMinutes: 0,
+        remMinutes: 192, // 40% REM, 0% Deep
+        nightRmssd: 42.0,
+        baseline14DayRmssd: 42.0,
+      );
+      final balanced = RecoveryScoreCalculator.calculate(
+        durationMinutes: 480,
+        deepMinutes: 96, // 20% Deep
+        remMinutes: 96,  // 20% REM
+        nightRmssd: 42.0,
+        baseline14DayRmssd: 42.0,
+      );
+
+      expect(imbalanced.deepBalanceScore, 0.0);
+      expect(imbalanced.stageRatioScore, lessThan(65.0));
+      expect(balanced.stageRatioScore, closeTo(100.0, 0.1));
+      expect(balanced.totalScore, greaterThan(imbalanced.totalScore));
+    });
+
+    test('Scores < 3h sessions as Nap without overnight 7h fatigue penalty', () {
+      final nap = RecoveryScoreCalculator.calculate(
+        durationMinutes: 45,
+        deepMinutes: 8,
+        remMinutes: 6,
+        nightRmssd: 0.0,
+        baseline14DayRmssd: 42.0,
+        hasHrvData: false,
+        sleepEfficiencyPct: 93.0,
+        isNap: true,
+      );
+
+      expect(nap.isNap, isTrue);
+      expect(nap.durationScore, closeTo(100.0, 0.1));
+      expect(nap.totalScore, greaterThanOrEqualTo(85));
+      expect(nap.statusDescription, 'Restorative Nap');
+    });
+
+    test('Incorporates ΔRHR and nocturnal HR dip in HR-only offline recovery', () {
+      final recovered = RecoveryScoreCalculator.calculate(
+        durationMinutes: 450,
+        deepMinutes: 85,
+        remMinutes: 95,
+        nightRmssd: 0.0,
+        baseline14DayRmssd: 42.0,
+        hasHrvData: false,
+        sleepEfficiencyPct: 92.0,
+        restingHr: 52.0,
+        baselineRestingHr: 54.0, // -2 bpm vs 14d baseline
+        nocturnalHrDip: 6.0,
+      );
+
+      final stressed = RecoveryScoreCalculator.calculate(
+        durationMinutes: 450,
+        deepMinutes: 85,
+        remMinutes: 95,
+        nightRmssd: 0.0,
+        baseline14DayRmssd: 42.0,
+        hasHrvData: false,
+        sleepEfficiencyPct: 92.0,
+        restingHr: 62.0,
+        baselineRestingHr: 54.0, // +8 bpm elevated stress
+        nocturnalHrDip: 1.5,
+      );
+
+      expect(recovered.rhrDeltaBpm, closeTo(-2.0, 0.01));
+      expect(stressed.rhrDeltaBpm, closeTo(8.0, 0.01));
+      expect(recovered.totalScore - stressed.totalScore, greaterThanOrEqualTo(15));
+    });
   });
 }

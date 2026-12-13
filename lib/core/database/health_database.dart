@@ -22,16 +22,47 @@ class HealthDatabase {
 
     return await openDatabase(
       path,
-      version: 2,
+      version: 3,
       onCreate: _onCreate,
       onUpgrade: _onUpgrade,
     );
   }
 
+  Future<void> _safeAddColumn(Database db, String sql) async {
+    try {
+      await db.execute(sql);
+    } catch (_) {
+      // Column may already exist if migrated partially
+    }
+  }
+
   Future<void> _onUpgrade(Database db, int oldVersion, int newVersion) async {
     if (oldVersion < 2) {
-      await db.execute(
+      await _safeAddColumn(
+        db,
         "ALTER TABLE sleep_sessions ADD COLUMN dataSource TEXT NOT NULL DEFAULT 'live_acc_ppi'",
+      );
+    }
+    if (oldVersion < 3) {
+      await _safeAddColumn(
+        db,
+        'ALTER TABLE sleep_epochs ADD COLUMN hrStd REAL NOT NULL DEFAULT 0.0',
+      );
+      await _safeAddColumn(
+        db,
+        'ALTER TABLE sleep_epochs ADD COLUMN hrRange REAL NOT NULL DEFAULT 0.0',
+      );
+      await _safeAddColumn(
+        db,
+        'ALTER TABLE sleep_sessions ADD COLUMN sleepOnsetLatencyMin INTEGER NOT NULL DEFAULT 0',
+      );
+      await _safeAddColumn(
+        db,
+        'ALTER TABLE sleep_sessions ADD COLUMN wasoMin INTEGER NOT NULL DEFAULT 0',
+      );
+      await _safeAddColumn(
+        db,
+        'ALTER TABLE sleep_sessions ADD COLUMN algorithmVersion INTEGER NOT NULL DEFAULT 1',
       );
     }
   }
@@ -51,7 +82,10 @@ class HealthDatabase {
         avgRmssd REAL NOT NULL,
         recoveryScore INTEGER NOT NULL,
         syncedToHealth INTEGER NOT NULL DEFAULT 0,
-        dataSource TEXT NOT NULL DEFAULT 'live_acc_ppi'
+        dataSource TEXT NOT NULL DEFAULT 'live_acc_ppi',
+        sleepOnsetLatencyMin INTEGER NOT NULL DEFAULT 0,
+        wasoMin INTEGER NOT NULL DEFAULT 0,
+        algorithmVersion INTEGER NOT NULL DEFAULT 2
       )
     ''');
 
@@ -64,6 +98,8 @@ class HealthDatabase {
         meanHr REAL NOT NULL,
         rmssd REAL NOT NULL,
         movementIndex REAL NOT NULL,
+        hrStd REAL NOT NULL DEFAULT 0.0,
+        hrRange REAL NOT NULL DEFAULT 0.0,
         FOREIGN KEY (sessionId) REFERENCES sleep_sessions(id) ON DELETE CASCADE
       )
     ''');
@@ -163,52 +199,122 @@ class HealthDatabase {
     );
   }
 
-  // --- Baseline HRV & RHR Queries ---
+  /// Atomically replaces a session summary and its scored epochs (used for silent v2 migration).
+  Future<void> replaceSessionAndEpochs(
+    SleepSession session,
+    List<SleepEpoch> epochs,
+  ) async {
+    final db = await database;
+    await db.transaction((txn) async {
+      await txn.insert(
+        'sleep_sessions',
+        session.toMap(),
+        conflictAlgorithm: ConflictAlgorithm.replace,
+      );
+      await txn.delete(
+        'sleep_epochs',
+        where: 'sessionId = ?',
+        whereArgs: [session.id],
+      );
+      final batch = txn.batch();
+      for (final epoch in epochs) {
+        final map = epoch.toMap()..remove('id');
+        batch.insert('sleep_epochs', map);
+      }
+      await batch.commit(noResult: true);
+    });
+  }
 
-  /// Returns 14-day rolling baseline RMSSD from qualifying overnight sessions (>= 120 min)
-  /// that contain genuine beat-to-beat PPI HRV measurements (excludes HR-only offline proxies).
-  Future<double> get14DayBaselineRmssd() async {
+  Future<List<SleepSession>> getSessionsNeedingReanalysis({
+    int targetVersion = SleepSession.currentAlgorithmVersion,
+  }) async {
     final db = await database;
     final maps = await db.query(
       'sleep_sessions',
+      where: 'algorithmVersion < ?',
+      whereArgs: [targetVersion],
+      orderBy: 'startTime ASC',
+    );
+    return maps.map((m) => SleepSession.fromMap(m)).toList();
+  }
+
+  // --- Baseline HRV & RHR Queries ---
+
+  /// Returns 14-day rolling baseline RMSSD and qualifying overnight session count (>= 180 min)
+  /// that contain genuine beat-to-beat PPI HRV measurements (excludes naps & HR-only offline proxies).
+  Future<({double value, int sampleCount})> get14DayBaselineRmssdStats({
+    String? excludeSessionId,
+  }) async {
+    final db = await database;
+    final where = excludeSessionId != null
+        ? 'durationMinutes >= ? AND avgRmssd > 0 AND dataSource != ? AND id != ?'
+        : 'durationMinutes >= ? AND avgRmssd > 0 AND dataSource != ?';
+    final args = excludeSessionId != null
+        ? [SleepSession.napThresholdMinutes, SleepSession.sourceOfflineHrOnly, excludeSessionId]
+        : [SleepSession.napThresholdMinutes, SleepSession.sourceOfflineHrOnly];
+
+    final maps = await db.query(
+      'sleep_sessions',
       columns: ['avgRmssd'],
-      where: "durationMinutes >= 120 AND avgRmssd > 0 AND dataSource != ?",
-      whereArgs: [SleepSession.sourceOfflineHrOnly],
+      where: where,
+      whereArgs: args,
       orderBy: 'startTime DESC',
       limit: 14,
     );
 
     if (maps.isEmpty) {
-      return 42.0; // Default population resting RMSSD in ms
+      return (value: 42.0, sampleCount: 0);
     }
 
     double sum = 0.0;
     for (final m in maps) {
       sum += (m['avgRmssd'] as num).toDouble();
     }
-    return sum / maps.length;
+    return (value: sum / maps.length, sampleCount: maps.length);
   }
 
-  /// Returns 14-day rolling baseline resting HR from qualifying sleep sessions (>= 120 min).
-  Future<double> getBaselineRestingHr() async {
+  /// Returns 14-day rolling baseline RMSSD from qualifying overnight sessions (>= 180 min).
+  Future<double> get14DayBaselineRmssd() async {
+    final stats = await get14DayBaselineRmssdStats();
+    return stats.value;
+  }
+
+  /// Returns 14-day rolling baseline resting HR and qualifying overnight session count (>= 180 min).
+  Future<({double value, int sampleCount})> getBaselineRestingHrStats({
+    String? excludeSessionId,
+  }) async {
     final db = await database;
+    final where = excludeSessionId != null
+        ? 'durationMinutes >= ? AND restingHr > 30 AND id != ?'
+        : 'durationMinutes >= ? AND restingHr > 30';
+    final args = excludeSessionId != null
+        ? [SleepSession.napThresholdMinutes, excludeSessionId]
+        : [SleepSession.napThresholdMinutes];
+
     final maps = await db.query(
       'sleep_sessions',
       columns: ['restingHr'],
-      where: 'durationMinutes >= 120 AND restingHr > 30',
+      where: where,
+      whereArgs: args,
       orderBy: 'startTime DESC',
       limit: 14,
     );
 
     if (maps.isEmpty) {
-      return 60.0; // Default resting HR bpm
+      return (value: 60.0, sampleCount: 0);
     }
 
     double sum = 0.0;
     for (final m in maps) {
       sum += (m['restingHr'] as num).toDouble();
     }
-    return sum / maps.length;
+    return (value: sum / maps.length, sampleCount: maps.length);
+  }
+
+  /// Returns 14-day rolling baseline resting HR from qualifying overnight sleep sessions (>= 180 min).
+  Future<double> getBaselineRestingHr() async {
+    final stats = await getBaselineRestingHrStats();
+    return stats.value;
   }
 
   // --- Sedentary Events Operations ---

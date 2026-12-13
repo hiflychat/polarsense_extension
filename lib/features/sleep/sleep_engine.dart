@@ -49,12 +49,12 @@ class SleepEngine {
   DateTime? _epochStartTime;
   static const Duration _epochDuration = Duration(seconds: 30);
 
-  final List<SleepEpoch> _sessionEpochs = [];
-  final List<double> _allSessionRmssd = [];
-  final List<double> _allSessionHr = [];
+  final List<EpochStagingInput> _sessionInputs = [];
 
   double _baselineRestingHr = 60.0;
+  int _baselineHrCount = 0;
   double _baseline14DayRmssd = 42.0;
+  int _baselineRmssdCount = 0;
 
   double _latestHr = 0.0;
   double _latestRmssd = 0.0;
@@ -71,16 +71,18 @@ class SleepEngine {
   }) async {
     if (_isTracking) return;
 
-    _baselineRestingHr = await _database.getBaselineRestingHr();
-    _baseline14DayRmssd = await _database.get14DayBaselineRmssd();
+    final hrStats = await _database.getBaselineRestingHrStats();
+    final rmssdStats = await _database.get14DayBaselineRmssdStats();
+    _baselineRestingHr = hrStats.value;
+    _baselineHrCount = hrStats.sampleCount;
+    _baseline14DayRmssd = rmssdStats.value;
+    _baselineRmssdCount = rmssdStats.sampleCount;
 
     _activeSessionId = const Uuid().v4();
     _sessionStartTime = DateTime.now();
     _isTracking = true;
 
-    _sessionEpochs.clear();
-    _allSessionRmssd.clear();
-    _allSessionHr.clear();
+    _sessionInputs.clear();
     _epochPpiBuffer.clear();
     _epochVmuBuffer.clear();
     _epochStartTime = DateTime.now();
@@ -124,7 +126,6 @@ class SleepEngine {
     if (!_isTracking) return;
 
     for (final sample in data.samples) {
-      // Data Cleaning: Discard blockerBit == true, or PPI < 300ms or PPI > 2000ms
       if (HrvCalculator.isValidPpi(ppiMs: sample.ppi, blockerBit: sample.blockerBit)) {
         _epochPpiBuffer.add(sample.ppi);
       }
@@ -146,26 +147,42 @@ class SleepEngine {
   }
 
   void _finalizeEpoch(DateTime timestamp) {
-    // 1. Mean HR & RMSSD calculation
-    double meanHr;
-    double rmssd;
-
     final movementIndex = _epochVmuBuffer.isNotEmpty
         ? _epochVmuBuffer.reduce((a, b) => a + b) / _epochVmuBuffer.length
         : 0.0;
+    final peakMovement = _epochVmuBuffer.isNotEmpty
+        ? _epochVmuBuffer.reduce(max)
+        : 0.0;
+
+    double meanHr;
+    double rmssd;
+    double hrStd = 0.0;
+    double hrRange = 0.0;
 
     if (_epochPpiBuffer.isNotEmpty) {
-      meanHr = HrvCalculator.calculateMeanHr(_epochPpiBuffer);
-      rmssd = HrvCalculator.calculateRmssd(_epochPpiBuffer);
+      final cleanedPpi = HrvCalculator.cleanEctopicPpi(_epochPpiBuffer);
+      meanHr = HrvCalculator.calculateMeanHr(cleanedPpi);
+      rmssd = HrvCalculator.calculateFilteredRmssd(_epochPpiBuffer);
+
+      final hrs = cleanedPpi.map((p) => 60000.0 / p).toList();
+      if (hrs.length > 1) {
+        final maxH = hrs.reduce(max);
+        final minH = hrs.reduce(min);
+        hrRange = maxH - minH;
+        double sumSq = 0.0;
+        for (final h in hrs) {
+          final d = h - meanHr;
+          sumSq += d * d;
+        }
+        hrStd = sqrt(sumSq / (hrs.length - 1));
+      }
     } else {
-      // PPG optical contact momentarily dropped or noisy; carry forward latest state/baseline
-      // to maintain a continuous unbroken 30s epoch timeline.
       meanHr = _latestHr > 0 ? _latestHr : _baselineRestingHr;
       rmssd = _latestRmssd > 0 ? _latestRmssd : _baseline14DayRmssd;
     }
 
-    // 2. Classify sleep stage
-    SleepStage stage;
+    // Live single-epoch preview classification (re-decoded globally by HMM/Viterbi at stopSession)
+    final SleepStage stage;
     if (_epochPpiBuffer.isEmpty && movementIndex > 0.08) {
       stage = SleepStage.wake;
     } else {
@@ -182,19 +199,15 @@ class SleepEngine {
     _latestRmssd = rmssd;
     _latestStage = stage;
 
-    _allSessionHr.add(meanHr);
-    if (rmssd > 0) _allSessionRmssd.add(rmssd);
-
-    final epoch = SleepEpoch(
-      sessionId: _activeSessionId!,
+    _sessionInputs.add(EpochStagingInput(
       timestamp: timestamp,
-      stage: stage,
       meanHr: meanHr,
+      hrStd: hrStd,
+      hrRange: hrRange,
       rmssd: rmssd,
       movementIndex: movementIndex,
-    );
-
-    _sessionEpochs.add(epoch);
+      peakMovement: peakMovement,
+    ));
   }
 
   Future<SleepSession?> stopSession() async {
@@ -210,132 +223,42 @@ class SleepEngine {
     _statusTicker?.cancel();
     _statusTicker = null;
 
-    // Finalize trailing partial epoch if sufficient samples exist
     if (_epochPpiBuffer.length >= 10 || _epochVmuBuffer.isNotEmpty) {
       _finalizeEpoch(endTime);
     }
 
-    // Resting HR: 10th percentile or minimum sustained HR during the night
-    double restingHr = _baselineRestingHr;
-    if (_allSessionHr.isNotEmpty) {
-      _allSessionHr.sort();
-      // Use 10th percentile as clinical standard for overnight resting HR
-      final p10Index = (_allSessionHr.length * 0.10).floor().clamp(0, _allSessionHr.length - 1);
-      restingHr = _allSessionHr[p10Index];
-    }
-
-    // Overnight Average RMSSD
-    final avgRmssd = _allSessionRmssd.isNotEmpty
-        ? _allSessionRmssd.reduce((a, b) => a + b) / _allSessionRmssd.length
-        : 0.0;
-    final hasHrvData = avgRmssd > 0;
-
-    // Re-score recorded epochs once the full-night resting nadir and RMSSD profile are known,
-    // preventing night-1 hardcoded 60 bpm / 42 ms defaults from distorting sleep stages.
-    final calibratedHr = (_sessionEpochs.length >= 120 || _baselineRestingHr == 60.0)
-        ? restingHr
-        : (0.5 * _baselineRestingHr + 0.5 * restingHr);
-    double calibratedRmssd = _baseline14DayRmssd;
-    if (_allSessionRmssd.isNotEmpty) {
-      // Use arithmetic mean instead of discrete median so bimodal N3/REM RMSSD splits don't snap to the upper mode.
-      if (_baseline14DayRmssd == 42.0) {
-        calibratedRmssd = avgRmssd.clamp(20.0, 90.0);
-      } else if (_allSessionRmssd.length >= 60) {
-        calibratedRmssd = (0.5 * _baseline14DayRmssd + 0.5 * avgRmssd).clamp(20.0, 90.0);
-      }
-    }
-
-    final recalibratedEpochs = _sessionEpochs.map((ep) {
-      final stage = (ep.rmssd <= 0 && ep.movementIndex > 0.08)
-          ? SleepStage.wake
-          : SleepStagingModel.classifyEpoch(
-              epochMovementIndex: ep.movementIndex,
-              epochMeanHr: ep.meanHr,
-              epochRmssd: ep.rmssd > 0 ? ep.rmssd : calibratedRmssd * 0.8,
-              baselineRestingHr: calibratedHr,
-              baselineRmssd: calibratedRmssd,
-            );
-      return ep.copyWith(stage: stage);
-    }).toList();
-
-    // Apply temporal continuity smoothing across whole session
-    final smoothedEpochs = SleepStagingModel.smoothEpochs(recalibratedEpochs);
-
-    final durationMinutes = endTime.difference(_sessionStartTime!).inMinutes;
-
-    // Count minutes per stage (each epoch is 0.5 minute / 30 seconds)
-    int wakeCount = 0;
-    int remCount = 0;
-    int lightCount = 0;
-    int deepCount = 0;
-
-    for (final epoch in smoothedEpochs) {
-      switch (epoch.stage) {
-        case SleepStage.wake:
-          wakeCount++;
-          break;
-        case SleepStage.rem:
-          remCount++;
-          break;
-        case SleepStage.light:
-          lightCount++;
-          break;
-        case SleepStage.deep:
-          deepCount++;
-          break;
-      }
-    }
-
-    final wakeMinutes = (wakeCount * 0.5).round();
-    final remMinutes = (remCount * 0.5).round();
-    final lightMinutes = (lightCount * 0.5).round();
-    final deepMinutes = (deepCount * 0.5).round();
-    final actualSleepMinutes = remMinutes + lightMinutes + deepMinutes;
-
-    // Recovery Score Calculation (evaluated against actual asleep minutes rather than awake time-in-bed)
-    final recovery = RecoveryScoreCalculator.calculate(
-      durationMinutes: actualSleepMinutes > 0 ? actualSleepMinutes : durationMinutes,
-      deepMinutes: deepMinutes,
-      remMinutes: remMinutes,
-      nightRmssd: avgRmssd,
-      baseline14DayRmssd: _baseline14DayRmssd,
-      hasHrvData: hasHrvData,
+    final durationMinutes = max(
+      endTime.difference(_sessionStartTime!).inMinutes,
+      (_sessionInputs.length * 0.5).round(),
     );
 
-    final session = SleepSession(
-      id: _activeSessionId!,
+    final analyzed = _buildSessionFromInputs(
+      sessionId: _activeSessionId!,
       startTime: _sessionStartTime!,
       endTime: endTime,
       durationMinutes: durationMinutes,
-      wakeMinutes: wakeMinutes,
-      remMinutes: remMinutes,
-      lightMinutes: lightMinutes,
-      deepMinutes: deepMinutes,
-      restingHr: restingHr,
-      avgRmssd: avgRmssd,
-      recoveryScore: recovery.totalScore,
-      syncedToHealth: false,
+      inputs: _sessionInputs,
       dataSource: SleepSession.sourceLiveAccPpi,
+      priorBaselineRestingHr: _baselineRestingHr,
+      priorHrSampleCount: _baselineHrCount,
+      priorBaseline14DayRmssd: _baseline14DayRmssd,
+      priorRmssdSampleCount: _baselineRmssdCount,
     );
 
-    // Save to SQLite
-    await _database.insertSleepSession(session);
-    await _database.insertSleepEpochs(smoothedEpochs);
+    await _database.insertSleepSession(analyzed.session);
+    await _database.insertSleepEpochs(analyzed.epochs);
 
-    // Send Morning Recovery Notification
     _notifications.showSleepSummary(
-      recoveryScore: session.recoveryScore,
-      durationHours: durationMinutes / 60.0,
-      deepPercent: session.deepPercentage.round(),
+      recoveryScore: analyzed.session.recoveryScore,
+      durationHours: analyzed.session.durationMinutes / 60.0,
+      deepPercent: analyzed.session.deepOfSleepPercentage.round(),
     );
 
     _emitLiveStatus();
-    return session;
+    return analyzed.session;
   }
 
   /// Batch process an offline sleep session fetched from Polar Verity Sense internal flash memory.
-  /// Converts raw HR/RR samples into 30-second epoch classifications, computes overnight RMSSD,
-  /// 10th-percentile resting HR, recovery score, and writes to SQLite database.
   Future<SleepSession?> processOfflineExercise({
     required DateTime startTime,
     required PolarExerciseData exerciseData,
@@ -347,31 +270,35 @@ class SleepEngine {
     }
 
     final sessionId = customSessionId ?? const Uuid().v4();
-    _baselineRestingHr = await _database.getBaselineRestingHr();
-    _baseline14DayRmssd = await _database.get14DayBaselineRmssd();
+    final hrStats = await _database.getBaselineRestingHrStats(excludeSessionId: sessionId);
+    final rmssdStats = await _database.get14DayBaselineRmssdStats(excludeSessionId: sessionId);
+    _baselineRestingHr = hrStats.value;
+    _baselineHrCount = hrStats.sampleCount;
+    _baseline14DayRmssd = rmssdStats.value;
+    _baselineRmssdCount = rmssdStats.sampleCount;
 
     final analyzed = analyzeOfflineSamples(
       sessionId: sessionId,
       startTime: startTime,
       exerciseData: exerciseData,
       priorBaselineRestingHr: _baselineRestingHr,
+      priorHrSampleCount: _baselineHrCount,
       priorBaseline14DayRmssd: _baseline14DayRmssd,
+      priorRmssdSampleCount: _baselineRmssdCount,
     );
     if (analyzed == null) return null;
 
-    // Save to SQLite
     await _database.insertSleepSession(analyzed.session);
     await _database.insertSleepEpochs(analyzed.epochs);
 
-    // Trigger Notification
     _notifications.showSleepSummary(
       recoveryScore: analyzed.session.recoveryScore,
       durationHours: analyzed.session.durationMinutes / 60.0,
-      deepPercent: analyzed.session.deepPercentage.round(),
+      deepPercent: analyzed.session.deepOfSleepPercentage.round(),
     );
 
     debugPrint(
-      '[SleepEngine] Successfully imported offline sleep (${analyzed.session.dataSource}): '
+      '[SleepEngine] Successfully imported offline sleep (${analyzed.session.dataSource}, v${analyzed.session.algorithmVersion}): '
       '${analyzed.session.durationFormatted}, recovery: ${analyzed.session.recoveryScore}',
     );
     return analyzed.session;
@@ -383,7 +310,9 @@ class SleepEngine {
     required DateTime startTime,
     required PolarExerciseData exerciseData,
     double priorBaselineRestingHr = 60.0,
+    int priorHrSampleCount = 0,
     double priorBaseline14DayRmssd = 42.0,
+    int priorRmssdSampleCount = 0,
   }) {
     if (exerciseData.samples.isEmpty) return null;
 
@@ -398,10 +327,7 @@ class SleepEngine {
     final isRrIntervals = avgVal > 250;
 
     final samplesPerEpoch = (30 / intervalSec).round().clamp(1, 300);
-    final rawFeatures = <_OfflineEpochFeature>[];
-    final allHr = <double>[];
-    final allRmssd = <double>[];
-    final allHrStds = <double>[];
+    final inputs = <EpochStagingInput>[];
 
     int totalSamples = samples.length;
     int epochIndex = 0;
@@ -418,8 +344,11 @@ class SleepEngine {
         for (final ppi in chunk) {
           if (ppi >= 300 && ppi <= 2000) {
             validPpi.add(ppi);
-            epochHrList.add(60000.0 / ppi);
           }
+        }
+        final cleanedPpi = HrvCalculator.cleanEctopicPpi(validPpi);
+        for (final ppi in cleanedPpi) {
+          epochHrList.add(60000.0 / ppi);
         }
       } else {
         for (final hr in chunk) {
@@ -449,20 +378,15 @@ class SleepEngine {
         hrStd = sqrt(sumSq / (epochHrList.length - 1));
       }
 
-      // True RMSSD is computed ONLY when genuine PPI/RR intervals are present;
-      // 1Hz integer BPM cannot accurately measure beat-to-beat vagal RSA.
-      final double rmssd = isRrIntervals ? HrvCalculator.calculateRmssd(validPpi) : 0.0;
+      // Artifact-resistant RMSSD only when genuine PPI/RR intervals are present
+      final double rmssd = isRrIntervals
+          ? HrvCalculator.calculateFilteredRmssd(validPpi)
+          : 0.0;
 
-      // Without ACC in offline exercise files, estimate movement proxy from rapid 30s HR surges
+      // Without ACC in offline exercise files, keep baseline surrogate minimal unless strong HR surge
       final double movementIndex = hrRange > 12.0 ? (hrRange / 100.0) : 0.005;
 
-      allHr.add(meanHr);
-      allHrStds.add(hrStd);
-      if (isRrIntervals && rmssd > 0) {
-        allRmssd.add(rmssd);
-      }
-
-      rawFeatures.add(_OfflineEpochFeature(
+      inputs.add(EpochStagingInput(
         timestamp: epochTime,
         meanHr: meanHr,
         hrStd: hrStd,
@@ -473,93 +397,120 @@ class SleepEngine {
       epochIndex++;
     }
 
-    if (rawFeatures.isEmpty) {
+    if (inputs.isEmpty) {
       debugPrint('[SleepEngine] No valid sleep epochs generated from offline exercise');
       return null;
     }
 
-    // Compute 10th-percentile resting HR for the session before staging epochs.
-    // For sessions >= 60 minutes (120 epochs), anchor staging directly to tonight's nocturnal nadir
-    // so day-to-day RHR shifts (+5-8 bpm) never squeeze Deep sleep into <10%.
-    final sortedHrs = List<double>.from(allHr)..sort();
-    final p10Idx = (sortedHrs.length * 0.10).floor().clamp(0, sortedHrs.length - 1);
-    final sessionRestingHr = sortedHrs[p10Idx];
-    final effectiveStagingBaselineHr = (rawFeatures.length >= 120 || priorBaselineRestingHr == 60.0)
-        ? sessionRestingHr
-        : (0.5 * priorBaselineRestingHr + 0.5 * sessionRestingHr);
-
-    // Self-calibrate PPI RMSSD threshold to session mean if no prior PPI baseline exists
-    // or blend evenly on full sessions so adults with 28-40ms normal baseline aren't locked out of Deep.
-    double effectiveBaselineRmssd = priorBaseline14DayRmssd;
-    if (isRrIntervals && allRmssd.isNotEmpty) {
-      final sessionMeanRmssd = allRmssd.reduce((a, b) => a + b) / allRmssd.length;
-      if (priorBaseline14DayRmssd == 42.0) {
-        effectiveBaselineRmssd = sessionMeanRmssd.clamp(20.0, 90.0);
-      } else if (allRmssd.length >= 60) {
-        effectiveBaselineRmssd = (0.5 * priorBaseline14DayRmssd + 0.5 * sessionMeanRmssd)
-            .clamp(20.0, 90.0);
-      }
-    }
-
-    final sortedStds = List<double>.from(allHrStds)..sort();
-    final medianHrStd = sortedStds[sortedStds.length ~/ 2];
-
-    final generatedEpochs = <SleepEpoch>[];
-    for (final f in rawFeatures) {
-      final SleepStage stage;
-      if (isRrIntervals) {
-        stage = SleepStagingModel.classifyEpoch(
-          epochMovementIndex: f.movementIndex,
-          epochMeanHr: f.meanHr,
-          epochRmssd: f.rmssd > 0 ? f.rmssd : effectiveBaselineRmssd * 0.8,
-          baselineRestingHr: effectiveStagingBaselineHr,
-          baselineRmssd: effectiveBaselineRmssd,
-        );
-      } else {
-        stage = SleepStagingModel.classifyHrOnlyEpoch(
-          epochMeanHr: f.meanHr,
-          epochHrStd: f.hrStd,
-          epochHrRange: f.hrRange,
-          baselineRestingHr: effectiveStagingBaselineHr,
-          medianHrStd: medianHrStd,
-        );
-      }
-
-      generatedEpochs.add(SleepEpoch(
-        sessionId: sessionId,
-        timestamp: f.timestamp,
-        stage: stage,
-        meanHr: f.meanHr,
-        rmssd: f.rmssd,
-        movementIndex: f.movementIndex,
-      ));
-    }
-
-    // Apply temporal continuity smoothing across whole offline recording
-    final smoothedEpochs = SleepStagingModel.smoothEpochs(generatedEpochs);
-
     final totalDurationSec = samples.length * intervalSec;
-    final durationMinutes = (totalDurationSec / 60).round();
+    final durationMinutes = max((totalDurationSec / 60).round(), (inputs.length * 0.5).round());
     final endTime = startTime.add(Duration(seconds: totalDurationSec));
+
+    return _buildSessionFromInputs(
+      sessionId: sessionId,
+      startTime: startTime,
+      endTime: endTime,
+      durationMinutes: durationMinutes,
+      inputs: inputs,
+      dataSource: isRrIntervals
+          ? SleepSession.sourceOfflinePpi
+          : SleepSession.sourceOfflineHrOnly,
+      priorBaselineRestingHr: priorBaselineRestingHr,
+      priorHrSampleCount: priorHrSampleCount,
+      priorBaseline14DayRmssd: priorBaseline14DayRmssd,
+      priorRmssdSampleCount: priorRmssdSampleCount,
+    );
+  }
+
+  /// Pure re-analysis pipeline for silently upgrading previously stored v1 sessions & epochs to v2 HMM staging.
+  static ({SleepSession session, List<SleepEpoch> epochs})? reanalyzeStoredSession({
+    required SleepSession existingSession,
+    required List<SleepEpoch> existingEpochs,
+    double priorBaselineRestingHr = 60.0,
+    int priorHrSampleCount = 0,
+    double priorBaseline14DayRmssd = 42.0,
+    int priorRmssdSampleCount = 0,
+  }) {
+    if (existingEpochs.isEmpty) {
+      return (
+        session: existingSession.copyWith(
+          algorithmVersion: SleepSession.currentAlgorithmVersion,
+        ),
+        epochs: existingEpochs,
+      );
+    }
+
+    final inputs = existingEpochs
+        .map((e) => EpochStagingInput(
+              timestamp: e.timestamp,
+              meanHr: e.meanHr,
+              hrStd: e.hrStd,
+              hrRange: e.hrRange,
+              rmssd: existingSession.isHrOnlyOffline ? 0.0 : e.rmssd,
+              movementIndex: e.movementIndex,
+            ))
+        .toList();
+
+    return _buildSessionFromInputs(
+      sessionId: existingSession.id,
+      startTime: existingSession.startTime,
+      endTime: existingSession.endTime,
+      durationMinutes: max(existingSession.durationMinutes, (inputs.length * 0.5).round()),
+      inputs: inputs,
+      dataSource: existingSession.dataSource,
+      priorBaselineRestingHr: priorBaselineRestingHr,
+      priorHrSampleCount: priorHrSampleCount,
+      priorBaseline14DayRmssd: priorBaseline14DayRmssd,
+      priorRmssdSampleCount: priorRmssdSampleCount,
+      syncedToHealth: existingSession.syncedToHealth,
+    );
+  }
+
+  static ({SleepSession session, List<SleepEpoch> epochs}) _buildSessionFromInputs({
+    required String sessionId,
+    required DateTime startTime,
+    required DateTime endTime,
+    required int durationMinutes,
+    required List<EpochStagingInput> inputs,
+    required String dataSource,
+    required double priorBaselineRestingHr,
+    required int priorHrSampleCount,
+    required double priorBaseline14DayRmssd,
+    required int priorRmssdSampleCount,
+    bool syncedToHealth = false,
+  }) {
+    final staged = SleepStagingModel.stageSessionV2(
+      sessionId: sessionId,
+      inputs: inputs,
+      dataSource: dataSource,
+      priorBaselineRestingHr: priorBaselineRestingHr,
+      priorHrSampleCount: priorHrSampleCount,
+      priorBaseline14DayRmssd: priorBaseline14DayRmssd,
+      priorRmssdSampleCount: priorRmssdSampleCount,
+    );
 
     int wakeCount = 0;
     int remCount = 0;
     int lightCount = 0;
     int deepCount = 0;
+    final asleepRmssds = <double>[];
 
-    for (final ep in smoothedEpochs) {
+    for (final ep in staged.epochs) {
       switch (ep.stage) {
         case SleepStage.wake:
           wakeCount++;
           break;
         case SleepStage.rem:
           remCount++;
+          if (ep.rmssd > 0) asleepRmssds.add(ep.rmssd);
           break;
         case SleepStage.light:
           lightCount++;
+          if (ep.rmssd > 0) asleepRmssds.add(ep.rmssd);
           break;
         case SleepStage.deep:
           deepCount++;
+          if (ep.rmssd > 0) asleepRmssds.add(ep.rmssd);
           break;
       }
     }
@@ -569,40 +520,54 @@ class SleepEngine {
     final lightMinutes = (lightCount * 0.5).round();
     final deepMinutes = (deepCount * 0.5).round();
     final actualSleepMinutes = remMinutes + lightMinutes + deepMinutes;
-
-    final avgRmssd = isRrIntervals && allRmssd.isNotEmpty
-        ? allRmssd.reduce((a, b) => a + b) / allRmssd.length
+    final effectiveDuration = max(durationMinutes, wakeMinutes + actualSleepMinutes);
+    final sleepEfficiency = effectiveDuration > 0
+        ? ((actualSleepMinutes / effectiveDuration) * 100.0).clamp(0.0, 100.0)
         : 0.0;
-    final hasHrvData = isRrIntervals && avgRmssd > 0;
+    final isNap = effectiveDuration < SleepSession.napThresholdMinutes;
+
+    final isHrOnly = dataSource == SleepSession.sourceOfflineHrOnly;
+    final allRmssds = staged.epochs.where((e) => e.rmssd > 0).map((e) => e.rmssd).toList();
+    final rmssdPool = asleepRmssds.length >= 4 ? asleepRmssds : allRmssds;
+    final avgRmssd = !isHrOnly && rmssdPool.isNotEmpty
+        ? HrvCalculator.calculateTrimmedMean(rmssdPool)
+        : 0.0;
+    final hasHrvData = !isHrOnly && avgRmssd > 0;
 
     final recovery = RecoveryScoreCalculator.calculate(
-      durationMinutes: actualSleepMinutes > 0 ? actualSleepMinutes : durationMinutes,
+      durationMinutes: actualSleepMinutes > 0 ? actualSleepMinutes : effectiveDuration,
       deepMinutes: deepMinutes,
       remMinutes: remMinutes,
       nightRmssd: avgRmssd,
       baseline14DayRmssd: priorBaseline14DayRmssd,
       hasHrvData: hasHrvData,
+      sleepEfficiencyPct: sleepEfficiency,
+      restingHr: staged.restingHr,
+      baselineRestingHr: priorHrSampleCount > 0 ? priorBaselineRestingHr : null,
+      nocturnalHrDip: staged.nocturnalHrDip,
+      isNap: isNap,
     );
 
     final session = SleepSession(
       id: sessionId,
       startTime: startTime,
       endTime: endTime,
-      durationMinutes: durationMinutes,
+      durationMinutes: effectiveDuration,
       wakeMinutes: wakeMinutes,
       remMinutes: remMinutes,
       lightMinutes: lightMinutes,
       deepMinutes: deepMinutes,
-      restingHr: sessionRestingHr,
+      restingHr: staged.restingHr,
       avgRmssd: avgRmssd,
       recoveryScore: recovery.totalScore,
-      syncedToHealth: false,
-      dataSource: isRrIntervals
-          ? SleepSession.sourceOfflinePpi
-          : SleepSession.sourceOfflineHrOnly,
+      syncedToHealth: syncedToHealth,
+      dataSource: dataSource,
+      sleepOnsetLatencyMin: staged.sleepOnsetLatencyMin,
+      wasoMin: staged.wasoMin,
+      algorithmVersion: SleepSession.currentAlgorithmVersion,
     );
 
-    return (session: session, epochs: smoothedEpochs);
+    return (session: session, epochs: staged.epochs);
   }
 
   void _emitLiveStatus() {
@@ -619,32 +584,17 @@ class SleepEngine {
       currentHr: _latestHr,
       currentRmssd: _latestRmssd,
       currentStage: _latestStage,
-      totalEpochs: _sessionEpochs.length,
+      totalEpochs: _sessionInputs.length,
     ));
   }
 
   void dispose() {
     _accSub?.cancel();
+    _accSub = null;
     _ppiSub?.cancel();
+    _ppiSub = null;
     _statusTicker?.cancel();
+    _statusTicker = null;
     _statusController.close();
   }
-}
-
-class _OfflineEpochFeature {
-  final DateTime timestamp;
-  final double meanHr;
-  final double hrStd;
-  final double hrRange;
-  final double rmssd;
-  final double movementIndex;
-
-  const _OfflineEpochFeature({
-    required this.timestamp,
-    required this.meanHr,
-    required this.hrStd,
-    required this.hrRange,
-    required this.rmssd,
-    required this.movementIndex,
-  });
 }

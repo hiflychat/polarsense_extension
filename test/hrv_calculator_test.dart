@@ -39,5 +39,32 @@ void main() {
       expect(HrvCalculator.isValidPpi(ppiMs: 300, blockerBit: false), isTrue);
       expect(HrvCalculator.isValidPpi(ppiMs: 2000, blockerBit: false), isTrue);
     });
+
+    test('calculateFilteredRmssd rejects PPG dropout ectopic spikes', () {
+      // Clean ~40ms RMSSD sequence around 950ms with 2 dropped-beat spikes (1650ms, 480ms)
+      final clean = <int>[];
+      for (int i = 0; i < 30; i++) {
+        clean.add(950 + (i.isEven ? 20 : -20));
+      }
+      final noisy = List<int>.from(clean);
+      noisy[10] = 1650; // Missed optical beat artifact
+      noisy[20] = 480;  // Double-triggered artifact
+
+      final rawRmssd = HrvCalculator.calculateRmssd(noisy);
+      final filteredRmssd = HrvCalculator.calculateFilteredRmssd(noisy);
+      final cleanRmssd = HrvCalculator.calculateRmssd(clean);
+
+      expect(rawRmssd, greaterThan(150.0)); // Raw RMSSD explodes from artifacts
+      expect(filteredRmssd, closeTo(cleanRmssd, 4.0)); // Filtered stays accurate
+    });
+
+    test('calculateTrimmedMean resists extreme outlier epochs', () {
+      final values = [
+        ...List.filled(18, 45.0),
+        220.0, // Outlier spike
+        5.0,   // Outlier drop
+      ];
+      expect(HrvCalculator.calculateTrimmedMean(values), closeTo(45.0, 0.1));
+    });
   });
 }

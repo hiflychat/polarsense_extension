@@ -28,11 +28,15 @@ class _DeviceScreenState extends ConsumerState<DeviceScreen> {
   @override
   Widget build(BuildContext context) {
     final strings = ref.watch(stringsProvider);
+    final p = AppTheme.of(context);
     final bleManager = ref.watch(polarBleManagerProvider);
 
     return Scaffold(
       appBar: AppBar(
-        title: Text(strings.sensorTitle),
+        title: Padding(
+          padding: const EdgeInsets.only(left: 4),
+          child: Text(strings.sensorTitle),
+        ),
         actions: [
           StreamBuilder<int>(
             stream: bleManager.hrStream,
@@ -64,9 +68,9 @@ class _DeviceScreenState extends ConsumerState<DeviceScreen> {
               state == BleConnectionState.streaming;
 
           return ListView(
-            padding: const EdgeInsets.all(16),
+            padding: const EdgeInsets.fromLTRB(16, 8, 16, 32),
             children: [
-              // 0. Permission Warning Banner (if permissions not granted)
+              // 0. Permission Banner
               FutureBuilder<bool>(
                 future: _permissionsFuture,
                 builder: (context, permSnapshot) {
@@ -75,30 +79,30 @@ class _DeviceScreenState extends ConsumerState<DeviceScreen> {
                       margin: const EdgeInsets.only(bottom: 16),
                       padding: const EdgeInsets.all(14),
                       decoration: BoxDecoration(
-                        color: Colors.amber.withOpacity(0.12),
-                        borderRadius: BorderRadius.circular(14),
-                        border: Border.all(color: Colors.amber.withOpacity(0.4)),
+                        color: p.recoveryModerate.withOpacity(p.isDark ? 0.14 : 0.10),
+                        borderRadius: BorderRadius.circular(16),
                       ),
                       child: Row(
                         children: [
-                          const Icon(Icons.security, color: Colors.amber, size: 24),
+                          Icon(Icons.security_rounded, color: p.recoveryModerate, size: 22),
                           const SizedBox(width: 12),
                           Expanded(
                             child: Text(
                               strings.bluetoothPermissionPrompt,
-                              style: const TextStyle(
-                                fontSize: 13,
+                              style: TextStyle(
+                                fontSize: 12.5,
                                 fontWeight: FontWeight.w600,
-                                color: Colors.amber,
+                                color: p.textPrimary,
                               ),
                             ),
                           ),
                           const SizedBox(width: 8),
-                          ElevatedButton(
-                            style: ElevatedButton.styleFrom(
-                              backgroundColor: Colors.amber,
+                          FilledButton(
+                            style: FilledButton.styleFrom(
+                              backgroundColor: p.recoveryModerate,
                               foregroundColor: Colors.black,
                               padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+                              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
                             ),
                             onPressed: () async {
                               await PolarBleManager.requestBlePermissions();
@@ -106,7 +110,7 @@ class _DeviceScreenState extends ConsumerState<DeviceScreen> {
                                 _permissionsFuture = PolarBleManager.hasBlePermissions();
                               });
                             },
-                            child: Text(strings.grantPermission),
+                            child: Text(strings.grantPermission, style: const TextStyle(fontSize: 12)),
                           ),
                         ],
                       ),
@@ -116,34 +120,29 @@ class _DeviceScreenState extends ConsumerState<DeviceScreen> {
                 },
               ),
 
-              // 1. Connection Header Card
-              _buildConnectionCard(bleManager, state, isConnected, strings),
+              // 1. Unified Hero Sensor Card (merges Connection + Paired info cleanly)
+              _buildUnifiedSensorCard(bleManager, state, isConnected, strings, p),
 
               const SizedBox(height: 16),
 
-              // 2. Battery & Live Signal Monitors (if connected)
+              // 2. Discovered Devices List (shown immediately below when scanning)
+              _buildDiscoveredDevicesList(bleManager, strings, p),
+
+              // 3. Connected Telemetry Strip + Offline Flash Storage
               if (isConnected) ...[
-                _buildLiveTelemetryCard(bleManager, strings),
+                _buildLiveTelemetryCard(bleManager, strings, p),
                 const SizedBox(height: 16),
-                _buildOfflineStorageCard(bleManager, isConnected, strings),
-                const SizedBox(height: 16),
-                _buildDeviceGlossaryCard(strings),
+                _buildOfflineStorageCard(bleManager, isConnected, strings, p),
                 const SizedBox(height: 16),
               ],
 
-              // 3. Paired Device Card (if device is remembered)
-              if (bleManager.pairedDeviceId != null) ...[
-                _buildPairedDeviceCard(bleManager, isConnected, strings),
-                const SizedBox(height: 16),
-              ],
+              // 4. Collapsible Sensor Glossary (图注)
+              _buildCollapsibleGlossary(strings, p),
 
-              // 4. Mock Testing & Hardware Simulation Panel
-              _buildSimulationPanel(bleManager, strings),
+              const SizedBox(height: 12),
 
-              const SizedBox(height: 16),
-
-              // 5. Nearby Devices List (when scanning)
-              _buildDiscoveredDevicesList(bleManager, strings),
+              // 5. Collapsible Developer Hardware Simulator
+              _buildCollapsibleSimulator(bleManager, strings, p),
             ],
           );
         },
@@ -151,9 +150,14 @@ class _DeviceScreenState extends ConsumerState<DeviceScreen> {
     );
   }
 
-  Widget _buildConnectionCard(
-      PolarBleManager bleManager, BleConnectionState state, bool isConnected, AppStrings strings) {
-    String statusText;
+  Widget _buildUnifiedSensorCard(
+    PolarBleManager bleManager,
+    BleConnectionState state,
+    bool isConnected,
+    AppStrings strings,
+    AppPalette p,
+  ) {
+    final String statusText;
     switch (state) {
       case BleConnectionState.connected:
         statusText = strings.connected;
@@ -172,23 +176,32 @@ class _DeviceScreenState extends ConsumerState<DeviceScreen> {
         break;
     }
 
+    final deviceTitle = isConnected
+        ? (bleManager.pairedDeviceName ?? bleManager.connectedDeviceId ?? 'Polar Verity Sense')
+        : (bleManager.pairedDeviceName ?? strings.noDeviceConnected);
+
+    final deviceId = isConnected ? bleManager.connectedDeviceId : bleManager.pairedDeviceId;
+
     return Card(
       child: Padding(
-        padding: const EdgeInsets.all(18),
+        padding: const EdgeInsets.all(20),
         child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             Row(
               children: [
                 Container(
-                  padding: const EdgeInsets.all(12),
+                  width: 46,
+                  height: 46,
                   decoration: BoxDecoration(
-                    color: (isConnected ? AppTheme.polarCyan : Colors.white12).withOpacity(0.15),
-                    shape: BoxShape.circle,
+                    color: (isConnected ? p.accent : p.textMuted)
+                        .withOpacity(p.isDark ? 0.14 : 0.10),
+                    borderRadius: BorderRadius.circular(15),
                   ),
                   child: Icon(
-                    Icons.bluetooth,
-                    color: isConnected ? AppTheme.polarCyan : Colors.white54,
-                    size: 28,
+                    isConnected ? Icons.bluetooth_connected_rounded : Icons.bluetooth_rounded,
+                    color: isConnected ? p.accent : p.textMuted,
+                    size: 24,
                   ),
                 ),
                 const SizedBox(width: 14),
@@ -197,270 +210,239 @@ class _DeviceScreenState extends ConsumerState<DeviceScreen> {
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
                       Text(
-                        isConnected
-                            ? (bleManager.connectedDeviceId ?? bleManager.pairedDeviceName ?? 'Polar Verity Sense')
-                            : (bleManager.pairedDeviceName != null
-                                ? '${bleManager.pairedDeviceName} (${strings.pairedDevice})'
-                                : strings.noDeviceConnected),
-                        style: const TextStyle(
+                        deviceTitle,
+                        style: TextStyle(
                           fontSize: 16,
-                          fontWeight: FontWeight.bold,
-                          color: Colors.white,
+                          fontWeight: FontWeight.w700,
+                          color: p.textPrimary,
+                          letterSpacing: -0.2,
                         ),
                       ),
-                      const SizedBox(height: 4),
-                      Text(
-                        '${strings.status}: $statusText',
-                        style: TextStyle(
-                          fontSize: 12,
-                          color: isConnected ? AppTheme.polarCyan : Colors.white38,
-                          fontWeight: FontWeight.w600,
-                        ),
+                      const SizedBox(height: 3),
+                      Row(
+                        children: [
+                          Container(
+                            width: 6,
+                            height: 6,
+                            decoration: BoxDecoration(
+                              color: isConnected ? p.recoveryGood : p.textMuted,
+                              shape: BoxShape.circle,
+                            ),
+                          ),
+                          const SizedBox(width: 6),
+                          Flexible(
+                            child: Text(
+                              deviceId != null ? '$statusText · $deviceId' : statusText,
+                              style: TextStyle(
+                                fontSize: 12,
+                                color: isConnected ? p.accent : p.textMuted,
+                                fontWeight: FontWeight.w600,
+                              ),
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                            ),
+                          ),
+                        ],
                       ),
                     ],
                   ),
                 ),
-                if (isConnected)
-                  OutlinedButton(
-                    style: OutlinedButton.styleFrom(
-                      foregroundColor: AppTheme.polarRed,
-                      side: const BorderSide(color: AppTheme.polarRed),
-                    ),
-                    onPressed: () => bleManager.disconnect(),
-                    child: Text(strings.disconnect),
-                  )
-                else
-                  ElevatedButton.icon(
-                    style: ElevatedButton.styleFrom(
-                      backgroundColor: AppTheme.polarCyan,
-                      foregroundColor: Colors.black,
-                    ),
-                    onPressed: state == BleConnectionState.scanning
-                        ? null
-                        : () => bleManager.searchForDevice(),
-                    icon: state == BleConnectionState.scanning
-                        ? const SizedBox(
-                            width: 14,
-                            height: 14,
-                            child: CircularProgressIndicator(strokeWidth: 2, color: Colors.black),
-                          )
-                        : const Icon(Icons.search, size: 18),
-                    label: Text(state == BleConnectionState.scanning ? strings.scanningBtn : strings.scanBle),
-                  ),
-              ],
-            ),
-          ],
-        ),
-      ),
-    );
-  }
-
-  Widget _buildPairedDeviceCard(PolarBleManager bleManager, bool isConnected, AppStrings strings) {
-    return Card(
-      color: Colors.blueGrey.withOpacity(0.12),
-      shape: RoundedRectangleBorder(
-        borderRadius: BorderRadius.circular(16),
-        side: BorderSide(color: Colors.blueGrey.withOpacity(0.3)),
-      ),
-      child: Padding(
-        padding: const EdgeInsets.all(16),
-        child: Row(
-          children: [
-            const Icon(Icons.bookmark_added, color: AppTheme.polarCyan, size: 24),
-            const SizedBox(width: 12),
-            Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    strings.pairedDevice,
-                    style: const TextStyle(fontSize: 14, fontWeight: FontWeight.bold, color: Colors.white),
-                  ),
-                  const SizedBox(height: 2),
-                  Text(
-                    '${bleManager.pairedDeviceName ?? "Polar Verity Sense"} (${strings.deviceIdLabel(bleManager.pairedDeviceId ?? "")})',
-                    style: const TextStyle(fontSize: 12, color: Colors.white70),
-                  ),
-                  const SizedBox(height: 2),
-                  Text(
-                    isConnected ? strings.connected : strings.autoConnecting,
-                    style: TextStyle(
-                      fontSize: 11,
-                      color: isConnected ? AppTheme.recoveryGood : Colors.white38,
-                    ),
-                  ),
-                ],
-              ),
-            ),
-            if (!isConnected && bleManager.pairedDeviceId != null) ...[
-              ElevatedButton.icon(
-                style: ElevatedButton.styleFrom(
-                  backgroundColor: AppTheme.polarCyan,
-                  foregroundColor: Colors.black,
-                  padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
-                  shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
-                ),
-                onPressed: bleManager.connectionState == BleConnectionState.connecting
-                    ? null
-                    : () => bleManager.connectToDevice(bleManager.pairedDeviceId!),
-                icon: const Icon(Icons.refresh, size: 16),
-                label: Text(
-                  strings.reconnectNow,
-                  style: const TextStyle(fontSize: 12, fontWeight: FontWeight.bold),
-                ),
-              ),
-              const SizedBox(width: 8),
-            ],
-            TextButton(
-              style: TextButton.styleFrom(foregroundColor: AppTheme.polarRed),
-              onPressed: () => bleManager.forgetDevice(),
-              child: Text(strings.forgetDevice),
-            ),
-          ],
-        ),
-      ),
-    );
-  }
-
-  Widget _buildSignalBadge(int rssi, AppStrings strings) {
-    Color col;
-    String label;
-    if (rssi >= -60) {
-      col = AppTheme.recoveryGood;
-      label = strings.signalExcellent;
-    } else if (rssi >= -75) {
-      col = AppTheme.polarCyan;
-      label = strings.signalGood;
-    } else if (rssi >= -85) {
-      col = Colors.amber;
-      label = strings.signalFair;
-    } else {
-      col = AppTheme.polarRed;
-      label = strings.signalWeak;
-    }
-
-    return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
-      decoration: BoxDecoration(
-        color: col.withOpacity(0.12),
-        borderRadius: BorderRadius.circular(8),
-        border: Border.all(color: col.withOpacity(0.4)),
-      ),
-      child: Row(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          Icon(Icons.network_wifi_3_bar, size: 13, color: col),
-          const SizedBox(width: 4),
-          Text(
-            '$rssi dBm ($label)',
-            style: TextStyle(fontSize: 11, fontWeight: FontWeight.w600, color: col),
-          ),
-        ],
-      ),
-    );
-  }
-
-  Widget _buildLiveTelemetryCard(PolarBleManager bleManager, AppStrings strings) {
-    return Card(
-      child: Padding(
-        padding: const EdgeInsets.all(18),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Row(
-              mainAxisAlignment: MainAxisAlignment.spaceBetween,
-              children: [
-                Text(
-                  strings.realtimeTelemetry,
-                  style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w700, color: Colors.white),
-                ),
-                if (bleManager.lastRssi != null)
-                  _buildSignalBadge(bleManager.lastRssi!, strings),
+                if (isConnected && bleManager.lastRssi != null)
+                  _buildSignalBadge(bleManager.lastRssi!, strings, p),
               ],
             ),
             const SizedBox(height: 16),
             Row(
               children: [
-                // Battery & Charging status
-                Expanded(
-                  child: StreamBuilder<bool>(
-                    stream: bleManager.chargingStream,
-                    initialData: bleManager.isCharging,
-                    builder: (context, chargeSnap) {
-                      final charging = chargeSnap.data ?? bleManager.isCharging;
-                      return StreamBuilder<int>(
-                        stream: bleManager.batteryStream,
-                        initialData: bleManager.effectiveBatteryLevel,
-                        builder: (context, snapshot) {
-                          final battery = snapshot.data ?? bleManager.effectiveBatteryLevel;
-                          final isReal = bleManager.batteryLevel != null;
-                          String batText = '--';
-                          if (battery != null) {
-                            batText = '$battery%';
-                            if (charging) {
-                              batText += ' ⚡';
-                            } else if (!isReal) {
-                              batText += ' (${strings.cachedStatus})';
-                            }
-                          }
-                          return _buildMiniMetric(
-                            charging ? Icons.battery_charging_full : Icons.battery_std,
-                            batText,
-                            strings.sensorBattery,
-                            battery != null && battery > 20 ? AppTheme.recoveryGood : AppTheme.polarRed,
-                          );
-                        },
-                      );
-                    },
-                  ),
-                ),
-                const SizedBox(width: 12),
-                // Live BPM
-                Expanded(
-                  child: StreamBuilder<int>(
-                    stream: bleManager.hrStream,
-                    initialData: bleManager.currentHr,
-                    builder: (context, snapshot) {
-                      final hr = snapshot.data ?? bleManager.currentHr ?? 0;
-                      return _buildMiniMetric(
-                        Icons.favorite,
-                        hr > 0 ? '$hr ${strings.bpm}' : '--',
-                        strings.opticalHr,
-                        AppTheme.polarRed,
-                      );
-                    },
-                  ),
-                ),
-              ],
-            ),
-            const SizedBox(height: 14),
-            // ACC Status (Checks streaming state rather than listening at 52Hz, preventing UI thread starvation)
-            Container(
-              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-              decoration: BoxDecoration(
-                color: AppTheme.darkBackground,
-                borderRadius: BorderRadius.circular(10),
-                border: Border.all(color: AppTheme.darkBorder),
-              ),
-              child: Row(
-                children: [
-                  Icon(
-                    Icons.sensors,
-                    size: 16,
-                    color: (bleManager.connectionState == BleConnectionState.streaming)
-                        ? AppTheme.polarCyan
-                        : Colors.white24,
-                  ),
-                  const SizedBox(width: 8),
+                if (isConnected)
                   Expanded(
-                    child: Text(
-                      (bleManager.connectionState == BleConnectionState.streaming)
-                          ? strings.accActive
-                          : strings.accWaiting,
-                      style: const TextStyle(fontSize: 12, color: Colors.white70),
+                    child: OutlinedButton(
+                      style: OutlinedButton.styleFrom(
+                        foregroundColor: p.recoveryLow,
+                        side: BorderSide(color: p.recoveryLow.withOpacity(0.5)),
+                        padding: const EdgeInsets.symmetric(vertical: 11),
+                        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+                      ),
+                      onPressed: () => bleManager.disconnect(),
+                      child: Text(strings.disconnect, style: const TextStyle(fontWeight: FontWeight.w600)),
                     ),
+                  )
+                else ...[
+                  if (bleManager.pairedDeviceId != null) ...[
+                    Expanded(
+                      child: FilledButton.icon(
+                        style: FilledButton.styleFrom(
+                          backgroundColor: p.accent,
+                          foregroundColor: p.onAccent,
+                          padding: const EdgeInsets.symmetric(vertical: 11),
+                          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+                        ),
+                        onPressed: state == BleConnectionState.connecting
+                            ? null
+                            : () => bleManager.connectToDevice(bleManager.pairedDeviceId!),
+                        icon: const Icon(Icons.refresh_rounded, size: 17),
+                        label: Text(strings.reconnectNow, style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 13)),
+                      ),
+                    ),
+                    const SizedBox(width: 10),
+                  ],
+                  Expanded(
+                    child: (bleManager.pairedDeviceId == null)
+                        ? FilledButton.icon(
+                            style: FilledButton.styleFrom(
+                              backgroundColor: p.accent,
+                              foregroundColor: p.onAccent,
+                              padding: const EdgeInsets.symmetric(vertical: 11),
+                              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+                            ),
+                            onPressed: state == BleConnectionState.scanning
+                                ? null
+                                : () => bleManager.searchForDevice(),
+                            icon: state == BleConnectionState.scanning
+                                ? SizedBox(
+                                    width: 14,
+                                    height: 14,
+                                    child: CircularProgressIndicator(strokeWidth: 2, color: p.onAccent),
+                                  )
+                                : const Icon(Icons.search_rounded, size: 18),
+                            label: Text(
+                              state == BleConnectionState.scanning ? strings.scanningBtn : strings.scanBle,
+                              style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 13),
+                            ),
+                          )
+                        : OutlinedButton.icon(
+                            style: OutlinedButton.styleFrom(
+                              foregroundColor: p.textPrimary,
+                              side: BorderSide(color: p.hairline),
+                              padding: const EdgeInsets.symmetric(vertical: 11),
+                              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+                            ),
+                            onPressed: state == BleConnectionState.scanning
+                                ? null
+                                : () => bleManager.searchForDevice(),
+                            icon: const Icon(Icons.search_rounded, size: 17),
+                            label: Text(
+                              state == BleConnectionState.scanning ? strings.scanningBtn : strings.scanBle,
+                              style: const TextStyle(fontSize: 13),
+                            ),
+                          ),
                   ),
                 ],
+                if (bleManager.pairedDeviceId != null) ...[
+                  const SizedBox(width: 8),
+                  IconButton(
+                    tooltip: strings.forgetDevice,
+                    style: IconButton.styleFrom(
+                      backgroundColor: p.surfaceAlt,
+                      foregroundColor: p.textMuted,
+                    ),
+                    onPressed: () => bleManager.forgetDevice(),
+                    icon: const Icon(Icons.link_off_rounded, size: 18),
+                  ),
+                ],
+              ],
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildSignalBadge(int rssi, AppStrings strings, AppPalette p) {
+    final Color col;
+    if (rssi >= -60) {
+      col = p.recoveryGood;
+    } else if (rssi >= -75) {
+      col = p.accent;
+    } else if (rssi >= -85) {
+      col = p.recoveryModerate;
+    } else {
+      col = p.recoveryLow;
+    }
+
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+      decoration: BoxDecoration(
+        color: col.withOpacity(p.isDark ? 0.14 : 0.10),
+        borderRadius: BorderRadius.circular(10),
+      ),
+      child: Text(
+        '$rssi dBm',
+        style: TextStyle(
+          fontSize: 11,
+          fontWeight: FontWeight.w700,
+          color: col,
+          fontFeatures: AppTheme.tabularFigures,
+        ),
+      ),
+    );
+  }
+
+  Widget _buildLiveTelemetryCard(
+    PolarBleManager bleManager,
+    AppStrings strings,
+    AppPalette p,
+  ) {
+    final isStreaming = bleManager.connectionState == BleConnectionState.streaming;
+
+    return Card(
+      child: Padding(
+        padding: const EdgeInsets.all(18),
+        child: Row(
+          children: [
+            // Battery
+            Expanded(
+              child: StreamBuilder<bool>(
+                stream: bleManager.chargingStream,
+                initialData: bleManager.isCharging,
+                builder: (context, chargeSnap) {
+                  final charging = chargeSnap.data ?? bleManager.isCharging;
+                  return StreamBuilder<int>(
+                    stream: bleManager.batteryStream,
+                    initialData: bleManager.effectiveBatteryLevel,
+                    builder: (context, snapshot) {
+                      final battery = snapshot.data ?? bleManager.effectiveBatteryLevel;
+                      final batText = battery != null
+                          ? '$battery%${charging ? ' ⚡' : ''}'
+                          : '--';
+                      final col = battery != null && battery > 20 ? p.recoveryGood : p.recoveryLow;
+                      return _buildInlineStat(
+                        strings.sensorBattery,
+                        batText,
+                        col,
+                        p,
+                      );
+                    },
+                  );
+                },
+              ),
+            ),
+            Container(width: 1, height: 34, color: p.hairline),
+            // Live HR
+            Expanded(
+              child: StreamBuilder<int>(
+                stream: bleManager.hrStream,
+                initialData: bleManager.currentHr,
+                builder: (context, snapshot) {
+                  final hr = snapshot.data ?? bleManager.currentHr ?? 0;
+                  return _buildInlineStat(
+                    strings.opticalHr,
+                    hr > 0 ? '$hr' : '--',
+                    p.heart,
+                    p,
+                    unit: hr > 0 ? strings.bpm : '',
+                  );
+                },
+              ),
+            ),
+            Container(width: 1, height: 34, color: p.hairline),
+            // ACC Stream
+            Expanded(
+              child: _buildInlineStat(
+                'ACC / PPI',
+                isStreaming ? '26/52Hz' : '--',
+                isStreaming ? p.accent : p.textMuted,
+                p,
               ),
             ),
           ],
@@ -469,37 +451,76 @@ class _DeviceScreenState extends ConsumerState<DeviceScreen> {
     );
   }
 
+  Widget _buildInlineStat(
+    String label,
+    String value,
+    Color accentColor,
+    AppPalette p, {
+    String unit = '',
+  }) {
+    return Column(
+      children: [
+        Text(
+          label,
+          style: TextStyle(fontSize: 11, color: p.textMuted),
+          maxLines: 1,
+          overflow: TextOverflow.ellipsis,
+        ),
+        const SizedBox(height: 5),
+        Row(
+          mainAxisAlignment: MainAxisAlignment.center,
+          crossAxisAlignment: CrossAxisAlignment.baseline,
+          textBaseline: TextBaseline.alphabetic,
+          children: [
+            Text(
+              value,
+              style: TextStyle(
+                fontSize: 16,
+                fontWeight: FontWeight.w800,
+                color: accentColor,
+                fontFeatures: AppTheme.tabularFigures,
+              ),
+            ),
+            if (unit.isNotEmpty) ...[
+              const SizedBox(width: 2),
+              Text(unit, style: TextStyle(fontSize: 10, color: p.textMuted)),
+            ],
+          ],
+        ),
+      ],
+    );
+  }
+
   Widget _buildOfflineStorageCard(
-      PolarBleManager bleManager, bool isConnected, AppStrings strings) {
+    PolarBleManager bleManager,
+    bool isConnected,
+    AppStrings strings,
+    AppPalette p,
+  ) {
     return Card(
       child: Padding(
-        padding: const EdgeInsets.all(18),
+        padding: const EdgeInsets.all(20),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             Row(
               children: [
-                Container(
-                  padding: const EdgeInsets.all(10),
-                  decoration: BoxDecoration(
-                    color: AppTheme.recoveryGood.withOpacity(0.15),
-                    shape: BoxShape.circle,
-                  ),
-                  child: const Icon(Icons.sd_storage, color: AppTheme.recoveryGood, size: 22),
-                ),
-                const SizedBox(width: 12),
                 Expanded(
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
                       Text(
                         strings.deviceMemory,
-                        style: const TextStyle(fontSize: 15, fontWeight: FontWeight.bold, color: Colors.white),
+                        style: TextStyle(
+                          fontSize: 15,
+                          fontWeight: FontWeight.w700,
+                          color: p.textPrimary,
+                        ),
                       ),
                       const SizedBox(height: 2),
                       Text(
                         strings.memoryDetail,
-                        style: const TextStyle(fontSize: 12, color: Colors.white54),
+                        style: TextStyle(fontSize: 12, color: p.textMuted),
                       ),
                     ],
                   ),
@@ -509,31 +530,25 @@ class _DeviceScreenState extends ConsumerState<DeviceScreen> {
                   initialData: bleManager.isOfflineRecording,
                   builder: (context, snapshot) {
                     final isRecording = snapshot.data ?? bleManager.isOfflineRecording;
+                    final col = isRecording ? p.recoveryGood : p.textMuted;
                     return Container(
-                      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+                      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
                       decoration: BoxDecoration(
-                        color: (isRecording ? AppTheme.recoveryGood : Colors.white12).withOpacity(0.15),
-                        borderRadius: BorderRadius.circular(12),
-                        border: Border.all(
-                          color: isRecording ? AppTheme.recoveryGood : Colors.white24,
-                        ),
+                        color: col.withOpacity(p.isDark ? 0.14 : 0.10),
+                        borderRadius: BorderRadius.circular(14),
                       ),
                       child: Row(
                         mainAxisSize: MainAxisSize.min,
                         children: [
-                          Icon(
-                            isRecording ? Icons.fiber_manual_record : Icons.stop_circle_outlined,
-                            size: 10,
-                            color: isRecording ? AppTheme.recoveryGood : Colors.white54,
+                          Container(
+                            width: 6,
+                            height: 6,
+                            decoration: BoxDecoration(color: col, shape: BoxShape.circle),
                           ),
                           const SizedBox(width: 5),
                           Text(
                             isRecording ? strings.recordingStatus : strings.offlineRecordingIdle,
-                            style: TextStyle(
-                              fontSize: 11,
-                              fontWeight: FontWeight.bold,
-                              color: isRecording ? AppTheme.recoveryGood : Colors.white60,
-                            ),
+                            style: TextStyle(fontSize: 11, fontWeight: FontWeight.w600, color: col),
                           ),
                         ],
                       ),
@@ -541,11 +556,6 @@ class _DeviceScreenState extends ConsumerState<DeviceScreen> {
                   },
                 ),
               ],
-            ),
-            const SizedBox(height: 14),
-            Text(
-              strings.offlineGuideStep2,
-              style: const TextStyle(fontSize: 12, color: Colors.white70, height: 1.3),
             ),
             const SizedBox(height: 16),
             StreamBuilder<bool>(
@@ -555,14 +565,15 @@ class _DeviceScreenState extends ConsumerState<DeviceScreen> {
                 final isRecording = snapshot.data ?? bleManager.isOfflineRecording;
                 return Row(
                   children: [
-                    // Start or Stop Offline Recording Button
                     Expanded(
-                      child: ElevatedButton.icon(
-                        style: ElevatedButton.styleFrom(
-                          backgroundColor: isRecording ? AppTheme.polarRed : AppTheme.recoveryGood,
-                          foregroundColor: Colors.white,
-                          padding: const EdgeInsets.symmetric(vertical: 10),
-                          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+                      child: OutlinedButton.icon(
+                        style: OutlinedButton.styleFrom(
+                          foregroundColor: isRecording ? p.recoveryLow : p.recoveryGood,
+                          side: BorderSide(
+                            color: (isRecording ? p.recoveryLow : p.recoveryGood).withOpacity(0.55),
+                          ),
+                          padding: const EdgeInsets.symmetric(vertical: 11),
+                          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
                         ),
                         onPressed: isConnected
                             ? () async {
@@ -571,12 +582,7 @@ class _DeviceScreenState extends ConsumerState<DeviceScreen> {
                                   if (context.mounted) {
                                     ScaffoldMessenger.of(context).showSnackBar(
                                       SnackBar(
-                                        content: Text(
-                                          ok
-                                              ? strings.stopOfflineRecord
-                                              : strings.syncStopFailed,
-                                        ),
-                                        backgroundColor: ok ? AppTheme.darkCard : AppTheme.polarRed,
+                                        content: Text(ok ? strings.stopOfflineRecord : strings.syncStopFailed),
                                       ),
                                     );
                                   }
@@ -585,34 +591,29 @@ class _DeviceScreenState extends ConsumerState<DeviceScreen> {
                                   if (context.mounted) {
                                     ScaffoldMessenger.of(context).showSnackBar(
                                       SnackBar(
-                                        content: Text(
-                                          ok
-                                              ? strings.offlineRecordingActive
-                                              : strings.syncStartFailed,
-                                        ),
-                                        backgroundColor: ok ? AppTheme.recoveryGood : AppTheme.polarRed,
+                                        content: Text(ok ? strings.offlineRecordingActive : strings.syncStartFailed),
+                                        backgroundColor: ok ? p.recoveryGood : p.recoveryLow,
                                       ),
                                     );
                                   }
                                 }
                               }
                             : null,
-                        icon: Icon(isRecording ? Icons.stop : Icons.fiber_manual_record, size: 16),
+                        icon: Icon(isRecording ? Icons.stop_rounded : Icons.fiber_manual_record_rounded, size: 15),
                         label: Text(
                           isRecording ? strings.stopOfflineRecord : strings.startOfflineRecord,
-                          style: const TextStyle(fontSize: 12, fontWeight: FontWeight.bold),
+                          style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w700),
                         ),
                       ),
                     ),
                     const SizedBox(width: 10),
-                    // Sync Button
                     Expanded(
-                      child: ElevatedButton.icon(
-                        style: ElevatedButton.styleFrom(
-                          backgroundColor: AppTheme.polarCyan,
-                          foregroundColor: Colors.black,
-                          padding: const EdgeInsets.symmetric(vertical: 10),
-                          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+                      child: FilledButton.icon(
+                        style: FilledButton.styleFrom(
+                          backgroundColor: p.accent,
+                          foregroundColor: p.onAccent,
+                          padding: const EdgeInsets.symmetric(vertical: 11),
+                          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
                         ),
                         onPressed: isConnected
                             ? () => runOfflineSyncWithModal(
@@ -621,10 +622,10 @@ class _DeviceScreenState extends ConsumerState<DeviceScreen> {
                                   strings: strings,
                                 )
                             : null,
-                        icon: const Icon(Icons.download_for_offline, size: 16),
+                        icon: const Icon(Icons.download_for_offline_outlined, size: 16),
                         label: Text(
                           strings.syncOfflineSleep,
-                          style: const TextStyle(fontSize: 12, fontWeight: FontWeight.bold),
+                          style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w700),
                         ),
                       ),
                     ),
@@ -638,69 +639,142 @@ class _DeviceScreenState extends ConsumerState<DeviceScreen> {
     );
   }
 
-  Widget _buildMiniMetric(IconData icon, String value, String label, Color color) {
-    return Container(
-      padding: const EdgeInsets.all(12),
-      decoration: BoxDecoration(
-        color: AppTheme.darkBackground,
-        borderRadius: BorderRadius.circular(12),
-        border: Border.all(color: AppTheme.darkBorder),
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Row(
-            children: [
-              Icon(icon, size: 16, color: color),
-              const SizedBox(width: 6),
-              Expanded(
-                child: Text(
-                  label,
-                  style: const TextStyle(fontSize: 11, color: Colors.white54),
-                  overflow: TextOverflow.ellipsis,
-                ),
+  Widget _buildDiscoveredDevicesList(
+    PolarBleManager bleManager,
+    AppStrings strings,
+    AppPalette p,
+  ) {
+    return StreamBuilder<List<DiscoveredDevice>>(
+      stream: bleManager.discoveredDevicesStream,
+      initialData: const [],
+      builder: (context, snapshot) {
+        final devices = snapshot.data ?? [];
+        if (devices.isEmpty) {
+          return const SizedBox.shrink();
+        }
+
+        return Padding(
+          padding: const EdgeInsets.only(bottom: 16),
+          child: Card(
+            child: Padding(
+              padding: const EdgeInsets.all(18),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    strings.discoveredDevices,
+                    style: TextStyle(fontSize: 14, fontWeight: FontWeight.w700, color: p.textPrimary),
+                  ),
+                  const SizedBox(height: 10),
+                  ListView.separated(
+                    shrinkWrap: true,
+                    physics: const NeverScrollableScrollPhysics(),
+                    itemCount: devices.length,
+                    separatorBuilder: (_, __) => const Divider(),
+                    itemBuilder: (context, index) {
+                      final dev = devices[index];
+                      return ListTile(
+                        contentPadding: EdgeInsets.zero,
+                        leading: Container(
+                          width: 38,
+                          height: 38,
+                          decoration: BoxDecoration(
+                            color: p.surfaceAlt,
+                            borderRadius: BorderRadius.circular(12),
+                          ),
+                          child: Icon(Icons.watch_rounded, color: p.accent, size: 19),
+                        ),
+                        title: Text(
+                          dev.name,
+                          style: TextStyle(fontWeight: FontWeight.w700, fontSize: 14, color: p.textPrimary),
+                        ),
+                        subtitle: Text(
+                          '${strings.deviceIdLabel(dev.deviceId)} · ${strings.signalRssiLabel(dev.rssi)}',
+                          style: TextStyle(fontSize: 11, color: p.textMuted),
+                        ),
+                        trailing: FilledButton(
+                          style: FilledButton.styleFrom(
+                            backgroundColor: p.accent,
+                            foregroundColor: p.onAccent,
+                            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+                          ),
+                          onPressed: () =>
+                              bleManager.connectToDevice(dev.deviceId, deviceName: dev.name),
+                          child: Text(strings.connect, style: const TextStyle(fontSize: 12.5)),
+                        ),
+                      );
+                    },
+                  ),
+                ],
               ),
-            ],
+            ),
           ),
-          const SizedBox(height: 6),
-          Text(
-            value,
-            style: const TextStyle(fontSize: 18, fontWeight: FontWeight.bold, color: Colors.white),
+        );
+      },
+    );
+  }
+
+  Widget _buildCollapsibleGlossary(AppStrings strings, AppPalette p) {
+    return Card(
+      clipBehavior: Clip.antiAlias,
+      child: Theme(
+        data: Theme.of(context).copyWith(dividerColor: Colors.transparent),
+        child: ExpansionTile(
+          tilePadding: const EdgeInsets.symmetric(horizontal: 20, vertical: 2),
+          childrenPadding: const EdgeInsets.fromLTRB(20, 0, 20, 16),
+          leading: Icon(Icons.info_outline_rounded, color: p.accent, size: 19),
+          title: Text(
+            strings.deviceGlossaryTitle,
+            style: TextStyle(fontSize: 13.5, fontWeight: FontWeight.w600, color: p.textPrimary),
           ),
-        ],
+          iconColor: p.textMuted,
+          collapsedIconColor: p.textMuted,
+          children: [
+            Align(
+              alignment: Alignment.centerLeft,
+              child: Text(
+                strings.deviceGlossaryBody,
+                style: TextStyle(fontSize: 12, color: p.textSecondary, height: 1.55),
+              ),
+            ),
+          ],
+        ),
       ),
     );
   }
 
-  Widget _buildSimulationPanel(PolarBleManager bleManager, AppStrings strings) {
+  Widget _buildCollapsibleSimulator(
+    PolarBleManager bleManager,
+    AppStrings strings,
+    AppPalette p,
+  ) {
     return Card(
-      color: Colors.indigo.withOpacity(0.12),
-      shape: RoundedRectangleBorder(
-        borderRadius: BorderRadius.circular(16),
-        side: BorderSide(color: Colors.indigo.withOpacity(0.4)),
-      ),
-      child: Padding(
-        padding: const EdgeInsets.all(16),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
+      clipBehavior: Clip.antiAlias,
+      child: Theme(
+        data: Theme.of(context).copyWith(dividerColor: Colors.transparent),
+        child: ExpansionTile(
+          initiallyExpanded: bleManager.isMockMode,
+          tilePadding: const EdgeInsets.symmetric(horizontal: 20, vertical: 2),
+          childrenPadding: const EdgeInsets.fromLTRB(20, 0, 20, 18),
+          leading: Icon(Icons.science_outlined, color: p.rem, size: 19),
+          title: Text(
+            strings.hardwareSimulator,
+            style: TextStyle(fontSize: 13.5, fontWeight: FontWeight.w600, color: p.textPrimary),
+          ),
+          iconColor: p.textMuted,
+          collapsedIconColor: p.textMuted,
           children: [
             Row(
               children: [
-                const Icon(Icons.science, color: Colors.indigoAccent, size: 20),
-                const SizedBox(width: 8),
                 Expanded(
                   child: Text(
-                    strings.hardwareSimulator,
-                    style: const TextStyle(
-                      fontSize: 14,
-                      fontWeight: FontWeight.bold,
-                      color: Colors.white,
-                    ),
+                    strings.hardwareSimulatorDesc,
+                    style: TextStyle(fontSize: 12, color: p.textMuted, height: 1.4),
                   ),
                 ),
                 Switch(
                   value: bleManager.isMockMode,
-                  activeColor: Colors.indigoAccent,
+                  activeColor: p.rem,
                   onChanged: (enable) {
                     setState(() {
                       bleManager.enableMockMode(enable);
@@ -709,25 +783,20 @@ class _DeviceScreenState extends ConsumerState<DeviceScreen> {
                 ),
               ],
             ),
-            const SizedBox(height: 4),
-            Text(
-              strings.hardwareSimulatorDesc,
-              style: const TextStyle(fontSize: 12, color: Colors.white60),
-            ),
             if (bleManager.isMockMode) ...[
-              const Divider(color: Colors.white12, height: 24),
+              const Divider(height: 22),
               Row(
                 mainAxisAlignment: MainAxisAlignment.spaceBetween,
                 children: [
                   Text(
                     strings.simulateWalking,
-                    style: const TextStyle(fontSize: 13, color: Colors.white70),
+                    style: TextStyle(fontSize: 12.5, color: p.textSecondary),
                   ),
                   FilterChip(
                     label: Text(_mockWalking ? strings.walking : strings.stationary),
                     selected: _mockWalking,
-                    selectedColor: AppTheme.recoveryGood.withOpacity(0.3),
-                    checkmarkColor: AppTheme.recoveryGood,
+                    selectedColor: p.recoveryGood.withOpacity(0.22),
+                    checkmarkColor: p.recoveryGood,
                     onSelected: (val) {
                       setState(() {
                         _mockWalking = val;
@@ -742,115 +811,28 @@ class _DeviceScreenState extends ConsumerState<DeviceScreen> {
                 width: double.infinity,
                 child: OutlinedButton.icon(
                   style: OutlinedButton.styleFrom(
-                    foregroundColor: Colors.indigoAccent,
-                    side: const BorderSide(color: Colors.indigoAccent),
+                    foregroundColor: p.rem,
+                    side: BorderSide(color: p.rem.withOpacity(0.55)),
+                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
                   ),
                   onPressed: () async {
-                    final session = await ref.read(sleepHistoryProvider.notifier).generateMockOfflineSleep();
+                    final session = await ref
+                        .read(sleepHistoryProvider.notifier)
+                        .generateMockOfflineSleep();
                     if (context.mounted && session != null) {
                       ScaffoldMessenger.of(context).showSnackBar(
                         SnackBar(
                           content: Text(strings.offlineSyncSuccess),
-                          backgroundColor: AppTheme.recoveryGood,
+                          backgroundColor: p.recoveryGood,
                         ),
                       );
                     }
                   },
-                  icon: const Icon(Icons.bedtime, size: 16),
+                  icon: const Icon(Icons.bedtime_rounded, size: 16),
                   label: Text(strings.generateMockOffline, style: const TextStyle(fontSize: 12)),
                 ),
               ),
             ],
-          ],
-        ),
-      ),
-    );
-  }
-
-  Widget _buildDiscoveredDevicesList(PolarBleManager bleManager, AppStrings strings) {
-    return StreamBuilder<List<DiscoveredDevice>>(
-      stream: bleManager.discoveredDevicesStream,
-      initialData: const [],
-      builder: (context, snapshot) {
-        final devices = snapshot.data ?? [];
-        if (devices.isEmpty) {
-          return const SizedBox.shrink();
-        }
-
-        return Card(
-          child: Padding(
-            padding: const EdgeInsets.all(16),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  strings.discoveredDevices,
-                  style: const TextStyle(fontSize: 14, fontWeight: FontWeight.bold, color: Colors.white),
-                ),
-                const SizedBox(height: 12),
-                ListView.separated(
-                  shrinkWrap: true,
-                  physics: const NeverScrollableScrollPhysics(),
-                  itemCount: devices.length,
-                  separatorBuilder: (_, __) => const Divider(color: AppTheme.darkBorder),
-                  itemBuilder: (context, index) {
-                    final dev = devices[index];
-                    return ListTile(
-                      contentPadding: EdgeInsets.zero,
-                      leading: const CircleAvatar(
-                        backgroundColor: AppTheme.darkBackground,
-                        child: Icon(Icons.watch, color: AppTheme.polarCyan, size: 20),
-                      ),
-                      title: Text(dev.name, style: const TextStyle(fontWeight: FontWeight.bold)),
-                      subtitle: Text(
-                        '${strings.deviceIdLabel(dev.deviceId)}  •  ${strings.signalRssiLabel(dev.rssi)}',
-                        style: const TextStyle(fontSize: 11, color: Colors.white54),
-                      ),
-                      trailing: FilledButton(
-                        style: FilledButton.styleFrom(
-                          backgroundColor: AppTheme.polarCyan,
-                          foregroundColor: Colors.black,
-                        ),
-                        onPressed: () => bleManager.connectToDevice(dev.deviceId, deviceName: dev.name),
-                        child: Text(strings.connect),
-                      ),
-                    );
-                  },
-                ),
-              ],
-            ),
-          ),
-        );
-      },
-    );
-  }
-
-  Widget _buildDeviceGlossaryCard(AppStrings strings) {
-    return Card(
-      child: Padding(
-        padding: const EdgeInsets.all(14),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Row(
-              children: [
-                const Icon(Icons.info_outline, color: AppTheme.polarCyan, size: 16),
-                const SizedBox(width: 6),
-                Text(
-                  strings.deviceGlossaryTitle,
-                  style: const TextStyle(
-                    fontSize: 13,
-                    fontWeight: FontWeight.bold,
-                    color: Colors.white,
-                  ),
-                ),
-              ],
-            ),
-            const SizedBox(height: 6),
-            Text(
-              strings.deviceGlossaryBody,
-              style: const TextStyle(fontSize: 11, color: Colors.white60, height: 1.45),
-            ),
           ],
         ),
       ),

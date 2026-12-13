@@ -11,30 +11,37 @@ import 'presentation/settings/settings_screen.dart';
 import 'presentation/sleep/sleep_screen.dart';
 import 'presentation/theme/app_theme.dart';
 
+/// Shared active bottom navigation tab index so screens (e.g. Home -> Sleep) can navigate cleanly.
+final navigationTabProvider = StateProvider<int>((ref) => 0);
+
 void main() async {
   WidgetsFlutterBinding.ensureInitialized();
 
   // Custom ErrorWidget to prevent blank white screens on runtime errors
   ErrorWidget.builder = (FlutterErrorDetails details) {
     return Material(
-      color: const Color(0xFF12121A),
+      color: AppPalette.dark.bg,
       child: Center(
         child: Padding(
           padding: const EdgeInsets.all(24.0),
           child: Column(
             mainAxisSize: MainAxisSize.min,
             children: [
-              const Icon(Icons.info_outline, color: Colors.orangeAccent, size: 48),
+              Icon(Icons.info_outline_rounded, color: AppPalette.dark.recoveryModerate, size: 44),
               const SizedBox(height: 16),
-              const Text(
+              Text(
                 'Notice / 提示',
-                style: TextStyle(color: Colors.white, fontSize: 18, fontWeight: FontWeight.bold),
+                style: TextStyle(
+                  color: AppPalette.dark.textPrimary,
+                  fontSize: 17,
+                  fontWeight: FontWeight.w700,
+                ),
               ),
               const SizedBox(height: 8),
               Text(
                 details.exceptionAsString(),
                 textAlign: TextAlign.center,
-                style: const TextStyle(color: Colors.white70, fontSize: 12),
+                style: TextStyle(color: AppPalette.dark.textSecondary, fontSize: 12),
                 maxLines: 4,
                 overflow: TextOverflow.ellipsis,
               ),
@@ -45,31 +52,16 @@ void main() async {
     );
   };
 
-  // Catch any unhandled framework errors
   FlutterError.onError = (details) {
     FlutterError.presentError(details);
     debugPrint('[FlutterError] ${details.exceptionAsString()}');
   };
 
-  // Catch any unhandled platform asynchronous errors
   PlatformDispatcher.instance.onError = (error, stack) {
     debugPrint('[PlatformDispatcherError] $error\n$stack');
     return true;
   };
 
-  // Set system UI overlay style
-  try {
-    SystemChrome.setSystemUIOverlayStyle(const SystemUiOverlayStyle(
-      statusBarColor: Colors.transparent,
-      statusBarIconBrightness: Brightness.light,
-      systemNavigationBarColor: AppTheme.darkCard,
-      systemNavigationBarIconBrightness: Brightness.light,
-    ));
-  } catch (e) {
-    debugPrint('[Main] SystemUI error: $e');
-  }
-
-  // Initialize notification channels safely
   try {
     final notificationService = NotificationService();
     await notificationService.initialize();
@@ -77,7 +69,6 @@ void main() async {
     debugPrint('[Main] NotificationService error: $e');
   }
 
-  // Initialize background execution safely
   try {
     final backgroundService = BackgroundService();
     await backgroundService.initialize();
@@ -98,26 +89,23 @@ class PolarSenseApp extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final strings = ref.watch(stringsProvider);
+    final themeMode = ref.watch(themeModeProvider);
+
     return MaterialApp(
       title: strings.appTitle,
       debugShowCheckedModeBanner: false,
-      theme: AppTheme.darkTheme,
+      theme: AppTheme.lightTheme,
+      darkTheme: AppTheme.darkTheme,
+      themeMode: themeMode,
       home: const MainNavigationShell(),
     );
   }
 }
 
-class MainNavigationShell extends ConsumerStatefulWidget {
+class MainNavigationShell extends ConsumerWidget {
   const MainNavigationShell({super.key});
 
-  @override
-  ConsumerState<MainNavigationShell> createState() => _MainNavigationShellState();
-}
-
-class _MainNavigationShellState extends ConsumerState<MainNavigationShell> {
-  int _currentIndex = 0;
-
-  final List<Widget> _screens = const [
+  static const List<Widget> _screens = [
     HomeScreen(),
     SleepScreen(),
     DeviceScreen(),
@@ -125,44 +113,68 @@ class _MainNavigationShellState extends ConsumerState<MainNavigationShell> {
   ];
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context, WidgetRef ref) {
     final strings = ref.watch(stringsProvider);
+    final currentIndex = ref.watch(navigationTabProvider);
+    final p = AppTheme.of(context);
 
-    return Scaffold(
-      body: IndexedStack(
-        index: _currentIndex,
-        children: List.generate(_screens.length, (i) {
-          return TickerMode(
-            enabled: _currentIndex == i,
-            child: _screens[i],
+    final overlayStyle = p.isDark
+        ? SystemUiOverlayStyle.light.copyWith(
+            statusBarColor: Colors.transparent,
+            systemNavigationBarColor: p.surface,
+            systemNavigationBarIconBrightness: Brightness.light,
+          )
+        : SystemUiOverlayStyle.dark.copyWith(
+            statusBarColor: Colors.transparent,
+            systemNavigationBarColor: p.surface,
+            systemNavigationBarIconBrightness: Brightness.dark,
           );
-        }),
-      ),
-      bottomNavigationBar: BottomNavigationBar(
-        currentIndex: _currentIndex,
-        onTap: (index) => setState(() => _currentIndex = index),
-        items: [
-          BottomNavigationBarItem(
-            icon: const Icon(Icons.dashboard_outlined),
-            activeIcon: const Icon(Icons.dashboard),
-            label: strings.tabHome,
+
+    return AnnotatedRegion<SystemUiOverlayStyle>(
+      value: overlayStyle,
+      child: Scaffold(
+        body: IndexedStack(
+          index: currentIndex,
+          children: List.generate(_screens.length, (i) {
+            return TickerMode(
+              enabled: currentIndex == i,
+              child: _screens[i],
+            );
+          }),
+        ),
+        bottomNavigationBar: Container(
+          decoration: BoxDecoration(
+            border: Border(top: BorderSide(color: p.hairline, width: 0.8)),
           ),
-          BottomNavigationBarItem(
-            icon: const Icon(Icons.nightlight_outlined),
-            activeIcon: const Icon(Icons.nightlight_round),
-            label: strings.tabSleep,
+          child: NavigationBar(
+            selectedIndex: currentIndex,
+            onDestinationSelected: (index) {
+              ref.read(navigationTabProvider.notifier).state = index;
+            },
+            destinations: [
+              NavigationDestination(
+                icon: const Icon(Icons.space_dashboard_outlined),
+                selectedIcon: const Icon(Icons.space_dashboard_rounded),
+                label: strings.tabHome,
+              ),
+              NavigationDestination(
+                icon: const Icon(Icons.bedtime_outlined),
+                selectedIcon: const Icon(Icons.bedtime_rounded),
+                label: strings.tabSleep,
+              ),
+              NavigationDestination(
+                icon: const Icon(Icons.sensors_outlined),
+                selectedIcon: const Icon(Icons.sensors_rounded),
+                label: strings.tabSensor,
+              ),
+              NavigationDestination(
+                icon: const Icon(Icons.tune_outlined),
+                selectedIcon: const Icon(Icons.tune_rounded),
+                label: strings.tabSettings,
+              ),
+            ],
           ),
-          BottomNavigationBarItem(
-            icon: const Icon(Icons.bluetooth_searching),
-            activeIcon: const Icon(Icons.bluetooth_connected),
-            label: strings.tabSensor,
-          ),
-          BottomNavigationBarItem(
-            icon: const Icon(Icons.settings_outlined),
-            activeIcon: const Icon(Icons.settings),
-            label: strings.tabSettings,
-          ),
-        ],
+        ),
       ),
     );
   }

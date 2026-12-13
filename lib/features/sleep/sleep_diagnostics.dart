@@ -2,6 +2,7 @@ import '../../core/database/models/sleep_record.dart';
 
 enum SleepInsightCode {
   healthyRestorative,
+  napDetectedNote,
   lowDeepPossibleStrictFilter,
   elevatedFirstHalfHr,
   narrowNocturnalDip,
@@ -15,11 +16,15 @@ class SleepDiagnosticReport {
   final double maxHr;
   final double firstHalfMeanHr;
   final double secondHalfMeanHr;
+  final DateTime? hrNadirTime;
   final bool hasMotionTelemetry;
   final double meanMovementG;
   final double subtleMotionSharePct;
   final double highMotionSharePct;
   final int longestDeepBoutMinutes;
+  final int awakeningCount;
+  final int sleepOnsetLatencyMin;
+  final int wasoMin;
   final List<SleepInsightCode> insights;
 
   const SleepDiagnosticReport({
@@ -28,11 +33,15 @@ class SleepDiagnosticReport {
     required this.maxHr,
     required this.firstHalfMeanHr,
     required this.secondHalfMeanHr,
+    this.hrNadirTime,
     required this.hasMotionTelemetry,
     required this.meanMovementG,
     required this.subtleMotionSharePct,
     required this.highMotionSharePct,
     required this.longestDeepBoutMinutes,
+    this.awakeningCount = 0,
+    this.sleepOnsetLatencyMin = 0,
+    this.wasoMin = 0,
     required this.insights,
   });
 
@@ -59,7 +68,11 @@ class SleepDiagnosticsAnalyzer {
         subtleMotionSharePct: 0.0,
         highMotionSharePct: 0.0,
         longestDeepBoutMinutes: session.deepMinutes,
+        awakeningCount: 0,
+        sleepOnsetLatencyMin: session.sleepOnsetLatencyMin,
+        wasoMin: session.wasoMin,
         insights: [
+          if (session.isNap) SleepInsightCode.napDetectedNote,
           if (session.isHrOnlyOffline) SleepInsightCode.hrOnlyCalibrationNote,
         ],
       );
@@ -75,6 +88,25 @@ class SleepDiagnosticsAnalyzer {
         : session.restingHr;
     final maxHr = sortedHrs.isNotEmpty ? sortedHrs.last : session.restingHr;
 
+    // Find the smoothed HR nadir time (lowest 10-epoch / 5-min rolling mean HR)
+    DateTime? hrNadirTime;
+    if (epochs.isNotEmpty) {
+      double bestWindowHr = double.infinity;
+      final win = epochs.length >= 10 ? 10 : epochs.length;
+      double runningSum = 0.0;
+      for (int i = 0; i < epochs.length; i++) {
+        runningSum += epochs[i].meanHr;
+        if (i >= win) runningSum -= epochs[i - win].meanHr;
+        if (i >= win - 1) {
+          final avg = runningSum / win;
+          if (avg < bestWindowHr) {
+            bestWindowHr = avg;
+            hrNadirTime = epochs[i - (win ~/ 2)].timestamp;
+          }
+        }
+      }
+    }
+
     final mid = epochs.length ~/ 2;
     final firstHalf = epochs.take(mid > 0 ? mid : 1).map((e) => e.meanHr).toList();
     final secondHalf = epochs.skip(mid > 0 ? mid : 0).map((e) => e.meanHr).toList();
@@ -85,20 +117,29 @@ class SleepDiagnosticsAnalyzer {
         ? secondHalf.reduce((a, b) => a + b) / secondHalf.length
         : medianHr;
 
+    // Only live ACC+PPI streams carry true accelerometer telemetry; offline HR-only
+    // files synthesize a surrogate movementIndex from HR spikes and must not be reported as ACC.
     final hasMotionTelemetry =
-        epochs.any((e) => (e.movementIndex - 0.005).abs() > 0.0001);
-    final meanMovementG = epochs.map((e) => e.movementIndex).reduce((a, b) => a + b) /
-        epochs.length;
-    final subtleMotionCount = epochs
-        .where((e) => e.movementIndex >= 0.01 && e.movementIndex < 0.025)
-        .length;
-    final highMotionCount = epochs.where((e) => e.movementIndex >= 0.025).length;
+        session.dataSource == SleepSession.sourceLiveAccPpi &&
+        epochs.any((e) => e.movementIndex > 0.0);
+    final meanMovementG = hasMotionTelemetry
+        ? epochs.map((e) => e.movementIndex).reduce((a, b) => a + b) / epochs.length
+        : 0.0;
+    final subtleMotionCount = hasMotionTelemetry
+        ? epochs.where((e) => e.movementIndex >= 0.01 && e.movementIndex < 0.025).length
+        : 0;
+    final highMotionCount = hasMotionTelemetry
+        ? epochs.where((e) => e.movementIndex >= 0.025).length
+        : 0;
 
     final subtleMotionSharePct = (subtleMotionCount / epochs.length) * 100.0;
     final highMotionSharePct = (highMotionCount / epochs.length) * 100.0;
 
     int maxDeepEpochs = 0;
     int currentDeepEpochs = 0;
+    int awakeningCount = 0;
+    bool prevWasSleep = false;
+
     for (final ep in epochs) {
       if (ep.stage == SleepStage.deep) {
         currentDeepEpochs++;
@@ -108,29 +149,45 @@ class SleepDiagnosticsAnalyzer {
       } else {
         currentDeepEpochs = 0;
       }
+
+      if (ep.stage == SleepStage.wake) {
+        if (prevWasSleep) awakeningCount++;
+        prevWasSleep = false;
+      } else {
+        prevWasSleep = true;
+      }
     }
     final longestDeepBoutMinutes = (maxDeepEpochs * 0.5).round();
 
     final insights = <SleepInsightCode>[];
-    final deepPct = session.deepPercentage;
+    final deepPct = session.deepOfSleepPercentage;
 
-    if (deepPct >= 13.0 && session.remPercentage >= 15.0 && session.sleepEfficiency >= 85.0) {
+    if (session.isNap) {
+      insights.add(SleepInsightCode.napDetectedNote);
+    }
+
+    if (!session.isNap &&
+        deepPct >= 14.0 &&
+        session.remOfSleepPercentage >= 16.0 &&
+        session.sleepEfficiency >= 85.0) {
       insights.add(SleepInsightCode.healthyRestorative);
     }
 
-    if (deepPct < 10.0 && (subtleMotionSharePct >= 20.0 || session.isHrOnlyOffline)) {
+    if (!session.isNap &&
+        deepPct < 10.0 &&
+        (subtleMotionSharePct >= 20.0 || session.algorithmVersion < SleepSession.currentAlgorithmVersion)) {
       insights.add(SleepInsightCode.lowDeepPossibleStrictFilter);
     }
 
-    if (firstHalfMeanHr - secondHalfMeanHr > 1.5) {
+    if (!session.isNap && firstHalfMeanHr - secondHalfMeanHr > 1.5) {
       insights.add(SleepInsightCode.elevatedFirstHalfHr);
     }
 
-    if (medianHr - p10Hr < 3.0) {
+    if (!session.isNap && medianHr - p10Hr < 3.0) {
       insights.add(SleepInsightCode.narrowNocturnalDip);
     }
 
-    if (session.sleepEfficiency < 82.0 || highMotionSharePct > 25.0) {
+    if (!session.isNap && (session.sleepEfficiency < 82.0 || highMotionSharePct > 25.0)) {
       insights.add(SleepInsightCode.fragmentedWakeOrMotion);
     }
 
@@ -144,11 +201,15 @@ class SleepDiagnosticsAnalyzer {
       maxHr: maxHr,
       firstHalfMeanHr: firstHalfMeanHr,
       secondHalfMeanHr: secondHalfMeanHr,
+      hrNadirTime: hrNadirTime,
       hasMotionTelemetry: hasMotionTelemetry,
       meanMovementG: meanMovementG,
       subtleMotionSharePct: subtleMotionSharePct,
       highMotionSharePct: highMotionSharePct,
       longestDeepBoutMinutes: longestDeepBoutMinutes,
+      awakeningCount: awakeningCount,
+      sleepOnsetLatencyMin: session.sleepOnsetLatencyMin,
+      wasoMin: session.wasoMin,
       insights: insights,
     );
   }

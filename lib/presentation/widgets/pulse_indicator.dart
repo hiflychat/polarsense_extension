@@ -53,7 +53,6 @@ class _PulseIndicatorState extends ConsumerState<PulseIndicator>
     }
 
     if (widget.hr != null && widget.hr! > 0 && widget.hr != oldWidget.hr) {
-      // Adjust pulse animation speed according to real-time BPM only when HR changes
       final msPerBeat = (60000 / widget.hr!).clamp(400, 1500).round();
       final newDuration = Duration(milliseconds: msPerBeat ~/ 2);
       if (_controller.duration != newDuration) {
@@ -71,22 +70,27 @@ class _PulseIndicatorState extends ConsumerState<PulseIndicator>
   @override
   Widget build(BuildContext context) {
     final strings = ref.watch(stringsProvider);
+    final p = AppTheme.of(context);
 
     if (!widget.isConnected) {
       return Container(
         padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
         decoration: BoxDecoration(
-          color: Colors.red.withOpacity(0.15),
-          borderRadius: BorderRadius.circular(16),
+          color: p.surfaceAlt,
+          borderRadius: BorderRadius.circular(20),
         ),
         child: Row(
           mainAxisSize: MainAxisSize.min,
           children: [
-            const Icon(Icons.bluetooth_disabled, color: Colors.redAccent, size: 14),
+            Container(
+              width: 6,
+              height: 6,
+              decoration: BoxDecoration(color: p.textMuted, shape: BoxShape.circle),
+            ),
             const SizedBox(width: 6),
             Text(
               strings.disconnected,
-              style: const TextStyle(fontSize: 11, color: Colors.redAccent, fontWeight: FontWeight.w600),
+              style: TextStyle(fontSize: 11.5, color: p.textMuted, fontWeight: FontWeight.w600),
             ),
           ],
         ),
@@ -94,11 +98,10 @@ class _PulseIndicatorState extends ConsumerState<PulseIndicator>
     }
 
     return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+      padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 5),
       decoration: BoxDecoration(
-        color: AppTheme.polarCyan.withOpacity(0.12),
-        borderRadius: BorderRadius.circular(16),
-        border: Border.all(color: AppTheme.polarCyan.withOpacity(0.4)),
+        color: p.accent.withOpacity(p.isDark ? 0.14 : 0.10),
+        borderRadius: BorderRadius.circular(20),
       ),
       child: Row(
         mainAxisSize: MainAxisSize.min,
@@ -106,10 +109,10 @@ class _PulseIndicatorState extends ConsumerState<PulseIndicator>
           RepaintBoundary(
             child: ScaleTransition(
               scale: _scaleAnimation,
-              child: const Icon(
-                Icons.favorite,
-                color: AppTheme.polarRed,
-                size: 15,
+              child: Icon(
+                Icons.favorite_rounded,
+                color: p.heart,
+                size: 13.5,
               ),
             ),
           ),
@@ -118,10 +121,11 @@ class _PulseIndicatorState extends ConsumerState<PulseIndicator>
             widget.hr != null && widget.hr! > 0
                 ? '${widget.hr} ${strings.bpm}'
                 : strings.connected,
-            style: const TextStyle(
+            style: TextStyle(
               fontSize: 12,
-              fontWeight: FontWeight.bold,
-              color: Colors.white,
+              fontWeight: FontWeight.w700,
+              color: p.textPrimary,
+              fontFeatures: AppTheme.tabularFigures,
             ),
           ),
         ],

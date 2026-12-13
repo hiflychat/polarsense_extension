@@ -6,8 +6,8 @@ import '../../core/localization/app_strings.dart';
 import '../../features/sedentary/sedentary_notifier.dart';
 import '../../features/sleep/sleep_engine.dart';
 import '../../features/sleep/sleep_session_controller.dart';
+import '../../main.dart';
 import '../theme/app_theme.dart';
-import '../widgets/metric_card.dart';
 import '../widgets/offline_sync_helper.dart';
 import '../widgets/pulse_indicator.dart';
 import '../widgets/recovery_gauge.dart';
@@ -19,11 +19,13 @@ class HomeScreen extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final strings = ref.watch(stringsProvider);
+    final p = AppTheme.of(context);
     final bleManager = ref.watch(polarBleManagerProvider);
     final sleepState = ref.watch(sleepHistoryProvider);
     final liveSleep = ref.watch(liveSleepStatusProvider).valueOrNull;
 
-    final connectionState = ref.watch(bleConnectionStateProvider).valueOrNull ?? bleManager.connectionState;
+    final connectionState =
+        ref.watch(bleConnectionStateProvider).valueOrNull ?? bleManager.connectionState;
     final isBleConnected = connectionState == BleConnectionState.connected ||
         connectionState == BleConnectionState.streaming;
 
@@ -31,7 +33,10 @@ class HomeScreen extends ConsumerWidget {
 
     return Scaffold(
       appBar: AppBar(
-        title: Text(strings.appTitle),
+        title: Padding(
+          padding: const EdgeInsets.only(left: 4),
+          child: Text(strings.appTitle),
+        ),
         actions: [
           StreamBuilder<int>(
             stream: bleManager.hrStream,
@@ -51,14 +56,15 @@ class HomeScreen extends ConsumerWidget {
         ],
       ),
       body: RefreshIndicator(
+        color: p.accent,
         onRefresh: () => ref.read(sleepHistoryProvider.notifier).loadSessions(),
         child: SingleChildScrollView(
           physics: const AlwaysScrollableScrollPhysics(),
-          padding: const EdgeInsets.all(16),
+          padding: const EdgeInsets.fromLTRB(16, 8, 16, 28),
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              // 1. Sedentary Live Tracking (Granular rebuild scoped only to progress bar)
+              // 1. Sedentary Live Rhythm Hero Card (isolated Consumer prevents screen-wide rebuilds)
               Consumer(
                 builder: (context, ref, _) {
                   final status = ref.watch(sedentaryStatusProvider);
@@ -71,52 +77,146 @@ class HomeScreen extends ConsumerWidget {
 
               const SizedBox(height: 16),
 
-              // 2. Active Sleep Tracking Banner (if active)
-              if (liveSleep != null && liveSleep.isTracking)
-                _buildActiveSleepBanner(context, ref, liveSleep, strings)
-              else
-                _buildStartSleepCard(context, ref, isBleConnected, strings),
-
-              const SizedBox(height: 16),
-
-              // 3. Last Night's Recovery Summary Card
+              // 2. Latest Sleep & Recovery Summary Card (tappable -> jumps to Sleep tab)
               if (latestSession != null)
-                _buildLatestRecoveryCard(context, latestSession, strings)
+                _buildLatestRecoveryCard(context, ref, latestSession, strings, p)
               else
-                _buildEmptyRecoveryCard(strings),
+                _buildEmptyRecoveryCard(strings, p),
 
               const SizedBox(height: 16),
 
-              // 4. Biometric Quick Cards (Granular rebuild scoped only to metric cards)
-              Consumer(
-                builder: (context, ref, _) {
-                  final status = ref.watch(sedentaryStatusProvider);
-                  return Row(
+              // 3. Active Sleep Banner or Compact Sleep Sync/Track Controls
+              if (liveSleep != null && liveSleep.isTracking)
+                _buildActiveSleepBanner(context, ref, liveSleep, strings, p)
+              else
+                _buildSleepActionCard(context, ref, isBleConnected, strings, p),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _buildLatestRecoveryCard(
+    BuildContext context,
+    WidgetRef ref,
+    SleepSession session,
+    AppStrings strings,
+    AppPalette p,
+  ) {
+    return Card(
+      clipBehavior: Clip.antiAlias,
+      child: InkWell(
+        onTap: () {
+          ref.read(sleepHistoryProvider.notifier).selectSession(session);
+          ref.read(navigationTabProvider.notifier).state = 1;
+        },
+        child: Padding(
+          padding: const EdgeInsets.all(20),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Row(
+                children: [
+                  Text(
+                    strings.lastNightRecovery,
+                    style: TextStyle(
+                      fontSize: 15,
+                      fontWeight: FontWeight.w700,
+                      color: p.textPrimary,
+                      letterSpacing: -0.2,
+                    ),
+                  ),
+                  if (session.isNap) ...[
+                    const SizedBox(width: 8),
+                    Container(
+                      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+                      decoration: BoxDecoration(
+                        color: p.rem.withOpacity(p.isDark ? 0.16 : 0.12),
+                        borderRadius: BorderRadius.circular(12),
+                      ),
+                      child: Text(
+                        strings.napModeChip,
+                        style: TextStyle(fontSize: 10.5, fontWeight: FontWeight.w600, color: p.rem),
+                      ),
+                    ),
+                  ],
+                  const Spacer(),
+                  Icon(Icons.chevron_right_rounded, size: 20, color: p.textMuted),
+                ],
+              ),
+              const SizedBox(height: 18),
+              Row(
+                children: [
+                  RecoveryGauge(
+                    score: session.recoveryScore,
+                    size: 118,
+                    isNap: session.isNap,
+                    subtitle: session.formattedActualSleep(isZh: strings.isZh),
+                  ),
+                  const SizedBox(width: 20),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        _buildCompactStat(
+                          strings.restingHrLowest,
+                          '${session.restingHr.round()} ${strings.bpm}',
+                          p.heart,
+                          p,
+                        ),
+                        const SizedBox(height: 12),
+                        _buildCompactStat(
+                          strings.deep,
+                          '${session.deepMinutes}${strings.min} (${session.deepOfSleepPercentage.round()}%)',
+                          p.deep,
+                          p,
+                        ),
+                        const SizedBox(height: 12),
+                        _buildCompactStat(
+                          session.hasHrvData ? strings.hrvTitle : strings.rem,
+                          session.hasHrvData
+                              ? '${session.avgRmssd.round()} ${strings.ms}'
+                              : '${session.remMinutes}${strings.min} (${session.remOfSleepPercentage.round()}%)',
+                          session.hasHrvData ? p.accent : p.rem,
+                          p,
+                        ),
+                      ],
+                    ),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 18),
+              // Subtle 4-color mini architecture bar
+              ClipRRect(
+                borderRadius: BorderRadius.circular(4),
+                child: SizedBox(
+                  height: 5,
+                  child: Row(
                     children: [
-                      Expanded(
-                        child: MetricCard(
-                          icon: Icons.timer,
-                          iconColor: AppTheme.polarCyan,
-                          title: strings.currentSitting,
-                          value: status.formattedDuration,
-                          unit: '',
-                          subtitle: '${strings.limit}: ${status.alertThresholdMinutes} ${strings.min}',
+                      if (session.deepMinutes > 0)
+                        Expanded(
+                          flex: session.deepMinutes,
+                          child: Container(color: p.deep),
                         ),
-                      ),
-                      const SizedBox(width: 12),
-                      Expanded(
-                        child: MetricCard(
-                          icon: Icons.directions_walk,
-                          iconColor: AppTheme.recoveryGood,
-                          title: strings.walkingStreak,
-                          value: '${status.activeWalkingSeconds}',
-                          unit: strings.sec,
-                          subtitle: strings.goal90s,
+                      if (session.lightMinutes > 0)
+                        Expanded(
+                          flex: session.lightMinutes,
+                          child: Container(color: p.light),
                         ),
-                      ),
+                      if (session.remMinutes > 0)
+                        Expanded(
+                          flex: session.remMinutes,
+                          child: Container(color: p.rem),
+                        ),
+                      if (session.wakeMinutes > 0)
+                        Expanded(
+                          flex: session.wakeMinutes,
+                          child: Container(color: p.wake),
+                        ),
                     ],
-                  );
-                },
+                  ),
+                ),
               ),
             ],
           ),
@@ -125,23 +225,66 @@ class HomeScreen extends ConsumerWidget {
     );
   }
 
+  Widget _buildCompactStat(String label, String value, Color dotColor, AppPalette p) {
+    return Row(
+      children: [
+        Container(
+          width: 7,
+          height: 7,
+          decoration: BoxDecoration(color: dotColor, shape: BoxShape.circle),
+        ),
+        const SizedBox(width: 8),
+        Expanded(
+          child: Text(
+            label,
+            style: TextStyle(fontSize: 12, color: p.textSecondary),
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+          ),
+        ),
+        Text(
+          value,
+          style: TextStyle(
+            fontSize: 13,
+            fontWeight: FontWeight.w700,
+            color: p.textPrimary,
+            fontFeatures: AppTheme.tabularFigures,
+          ),
+        ),
+      ],
+    );
+  }
+
   Widget _buildActiveSleepBanner(
-      BuildContext context, WidgetRef ref, LiveSleepStatus liveSleep, AppStrings strings) {
+    BuildContext context,
+    WidgetRef ref,
+    LiveSleepStatus liveSleep,
+    AppStrings strings,
+    AppPalette p,
+  ) {
     final minutes = liveSleep.elapsed.inMinutes;
     final seconds = liveSleep.elapsed.inSeconds % 60;
     final stageName = _getLocalizedSleepStage(liveSleep.currentStage, strings);
 
     return Card(
-      color: AppTheme.remColor.withOpacity(0.18),
+      color: p.rem.withOpacity(p.isDark ? 0.14 : 0.08),
       shape: RoundedRectangleBorder(
-        borderRadius: BorderRadius.circular(16),
-        side: const BorderSide(color: AppTheme.remColor, width: 1.5),
+        borderRadius: BorderRadius.circular(20),
+        side: BorderSide(color: p.rem.withOpacity(0.45), width: 1.2),
       ),
       child: Padding(
-        padding: const EdgeInsets.all(16),
+        padding: const EdgeInsets.all(18),
         child: Row(
           children: [
-            const Icon(Icons.bedtime, color: AppTheme.remColor, size: 36),
+            Container(
+              width: 42,
+              height: 42,
+              decoration: BoxDecoration(
+                color: p.rem.withOpacity(0.18),
+                borderRadius: BorderRadius.circular(14),
+              ),
+              child: Icon(Icons.bedtime_rounded, color: p.rem, size: 22),
+            ),
             const SizedBox(width: 14),
             Expanded(
               child: Column(
@@ -149,32 +292,195 @@ class HomeScreen extends ConsumerWidget {
                 children: [
                   Text(
                     strings.sleepTrackingActive,
-                    style: const TextStyle(
-                      fontSize: 15,
-                      fontWeight: FontWeight.bold,
-                      color: Colors.white,
+                    style: TextStyle(
+                      fontSize: 14.5,
+                      fontWeight: FontWeight.w700,
+                      color: p.textPrimary,
                     ),
                   ),
-                  const SizedBox(height: 4),
+                  const SizedBox(height: 3),
                   Text(
-                    '${strings.elapsed}: ${minutes}${strings.min} ${seconds}${strings.sec}  •  ${strings.stage}: $stageName',
-                    style: const TextStyle(fontSize: 12, color: Colors.white70),
+                    '${minutes}${strings.min} ${seconds}${strings.sec} · $stageName',
+                    style: TextStyle(
+                      fontSize: 12,
+                      color: p.textSecondary,
+                      fontFeatures: AppTheme.tabularFigures,
+                    ),
                   ),
                 ],
               ),
             ),
-            ElevatedButton(
-              style: ElevatedButton.styleFrom(
-                backgroundColor: AppTheme.polarRed,
+            FilledButton(
+              style: FilledButton.styleFrom(
+                backgroundColor: p.heart,
                 foregroundColor: Colors.white,
-                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+                padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
               ),
               onPressed: () => ref.read(sleepHistoryProvider.notifier).stopTracking(),
-              child: Text(strings.wakeUpAndSave),
+              child: Text(strings.wakeUpAndSave, style: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600)),
             ),
           ],
         ),
       ),
+    );
+  }
+
+  Widget _buildSleepActionCard(
+    BuildContext context,
+    WidgetRef ref,
+    bool isBleConnected,
+    AppStrings strings,
+    AppPalette p,
+  ) {
+    return Card(
+      child: Padding(
+        padding: const EdgeInsets.all(18),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              children: [
+                Text(
+                  strings.trackOvernightSleep,
+                  style: TextStyle(
+                    fontSize: 15,
+                    fontWeight: FontWeight.w700,
+                    color: p.textPrimary,
+                    letterSpacing: -0.2,
+                  ),
+                ),
+                const Spacer(),
+                InkWell(
+                  borderRadius: BorderRadius.circular(12),
+                  onTap: () => _showOfflineGuideDialog(context, strings, p),
+                  child: Padding(
+                    padding: const EdgeInsets.all(4),
+                    child: Icon(Icons.help_outline_rounded, color: p.textMuted, size: 18),
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 14),
+            Row(
+              children: [
+                Expanded(
+                  child: FilledButton.icon(
+                    style: FilledButton.styleFrom(
+                      backgroundColor: p.accent,
+                      foregroundColor: p.onAccent,
+                      disabledBackgroundColor: p.surfaceAlt,
+                      disabledForegroundColor: p.textMuted,
+                      padding: const EdgeInsets.symmetric(vertical: 12),
+                      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+                    ),
+                    onPressed: isBleConnected
+                        ? () => runOfflineSyncWithModal(
+                              context: context,
+                              ref: ref,
+                              strings: strings,
+                            )
+                        : null,
+                    icon: const Icon(Icons.download_for_offline_outlined, size: 18),
+                    label: Text(
+                      isBleConnected ? strings.syncOfflineSleep : strings.connectBleFirst,
+                      style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 13),
+                    ),
+                  ),
+                ),
+                const SizedBox(width: 10),
+                OutlinedButton.icon(
+                  style: OutlinedButton.styleFrom(
+                    foregroundColor: p.rem,
+                    side: BorderSide(color: isBleConnected ? p.rem.withOpacity(0.6) : p.hairline),
+                    padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+                  ),
+                  onPressed: isBleConnected
+                      ? () => ref.read(sleepHistoryProvider.notifier).startTracking()
+                      : null,
+                  icon: const Icon(Icons.play_arrow_rounded, size: 18),
+                  label: Text(
+                    strings.liveTrackingMode,
+                    style: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600),
+                  ),
+                ),
+              ],
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildEmptyRecoveryCard(AppStrings strings, AppPalette p) {
+    return Card(
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 30),
+        child: Center(
+          child: Column(
+            children: [
+              Icon(Icons.bedtime_outlined, size: 36, color: p.textMuted),
+              const SizedBox(height: 12),
+              Text(
+                strings.noSleepRecorded,
+                style: TextStyle(color: p.textPrimary, fontWeight: FontWeight.w600, fontSize: 14),
+              ),
+              const SizedBox(height: 6),
+              Text(
+                strings.noSleepRecordedDesc,
+                textAlign: TextAlign.center,
+                style: TextStyle(color: p.textMuted, fontSize: 12, height: 1.45),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  void _showOfflineGuideDialog(BuildContext context, AppStrings strings, AppPalette p) {
+    showDialog(
+      context: context,
+      builder: (ctx) {
+        final dp = AppTheme.of(ctx);
+        return AlertDialog(
+          title: Text(
+            strings.offlineGuideDialogTitle,
+            style: TextStyle(fontSize: 16, fontWeight: FontWeight.w700, color: dp.textPrimary),
+          ),
+          content: SingleChildScrollView(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(strings.offlineGuideStep1, style: TextStyle(fontSize: 13, height: 1.45, color: dp.textSecondary)),
+                const SizedBox(height: 10),
+                Container(
+                  padding: const EdgeInsets.all(12),
+                  decoration: BoxDecoration(
+                    color: dp.recoveryGood.withOpacity(dp.isDark ? 0.14 : 0.10),
+                    borderRadius: BorderRadius.circular(12),
+                  ),
+                  child: Text(
+                    strings.offlineGuideStep2,
+                    style: TextStyle(fontSize: 13, height: 1.45, color: dp.recoveryGood, fontWeight: FontWeight.w600),
+                  ),
+                ),
+                const SizedBox(height: 10),
+                Text(strings.offlineGuideStep3, style: TextStyle(fontSize: 13, height: 1.45, color: dp.textSecondary)),
+                const SizedBox(height: 10),
+                Text(strings.offlineGuideStep4, style: TextStyle(fontSize: 13, height: 1.45, color: dp.accent)),
+              ],
+            ),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(ctx),
+              child: Text(strings.gotIt, style: TextStyle(color: dp.accent)),
+            ),
+          ],
+        );
+      },
     );
   }
 
@@ -189,266 +495,5 @@ class HomeScreen extends ConsumerWidget {
       case SleepStage.deep:
         return strings.deep;
     }
-  }
-
-  Widget _buildStartSleepCard(
-      BuildContext context, WidgetRef ref, bool isBleConnected, AppStrings strings) {
-    return Card(
-      child: Padding(
-        padding: const EdgeInsets.all(16),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Row(
-              children: [
-                Container(
-                  padding: const EdgeInsets.all(10),
-                  decoration: BoxDecoration(
-                    color: AppTheme.remColor.withOpacity(0.15),
-                    shape: BoxShape.circle,
-                  ),
-                  child: const Icon(Icons.nightlight_round, color: AppTheme.remColor, size: 24),
-                ),
-                const SizedBox(width: 12),
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(
-                        strings.trackOvernightSleep,
-                        style: const TextStyle(fontSize: 15, fontWeight: FontWeight.bold, color: Colors.white),
-                      ),
-                      const SizedBox(height: 2),
-                      Text(
-                        strings.syncOfflineSleepDesc,
-                        style: const TextStyle(fontSize: 12, color: Colors.white54),
-                      ),
-                    ],
-                  ),
-                ),
-                IconButton(
-                  icon: const Icon(Icons.help_outline, color: AppTheme.polarCyan, size: 20),
-                  tooltip: strings.offlineGuideDialogTitle,
-                  onPressed: () => _showOfflineGuideDialog(context, strings),
-                ),
-              ],
-            ),
-            const SizedBox(height: 14),
-            Row(
-              children: [
-                // 1. Sync from Sense Memory (Primary Offline Button)
-                Expanded(
-                  child: ElevatedButton.icon(
-                    style: ElevatedButton.styleFrom(
-                      backgroundColor: AppTheme.polarCyan,
-                      foregroundColor: Colors.black,
-                      padding: const EdgeInsets.symmetric(vertical: 11),
-                      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
-                    ),
-                    onPressed: isBleConnected
-                        ? () => runOfflineSyncWithModal(
-                              context: context,
-                              ref: ref,
-                              strings: strings,
-                            )
-                        : null,
-                    icon: const Icon(Icons.download_for_offline, size: 18),
-                    label: Text(
-                      isBleConnected ? strings.syncOfflineSleep : strings.connectBleFirst,
-                      style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 13),
-                    ),
-                  ),
-                ),
-                const SizedBox(width: 10),
-                // 2. Real-time Live Tracking Button
-                OutlinedButton.icon(
-                  style: OutlinedButton.styleFrom(
-                    foregroundColor: AppTheme.remColor,
-                    side: const BorderSide(color: AppTheme.remColor),
-                    padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 11),
-                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
-                  ),
-                  onPressed: isBleConnected
-                      ? () => ref.read(sleepHistoryProvider.notifier).startTracking()
-                      : null,
-                  icon: const Icon(Icons.play_arrow, size: 18),
-                  label: Text(strings.liveTrackingMode, style: const TextStyle(fontSize: 12)),
-                ),
-              ],
-            ),
-          ],
-        ),
-      ),
-    );
-  }
-
-  void _showOfflineGuideDialog(BuildContext context, AppStrings strings) {
-    showDialog(
-      context: context,
-      builder: (ctx) => AlertDialog(
-        backgroundColor: AppTheme.darkCard,
-        title: Row(
-          children: [
-            const Icon(Icons.menu_book, color: AppTheme.polarCyan, size: 22),
-            const SizedBox(width: 8),
-            Expanded(
-              child: Text(
-                strings.offlineGuideDialogTitle,
-                style: const TextStyle(fontSize: 16, fontWeight: FontWeight.bold, color: Colors.white),
-              ),
-            ),
-          ],
-        ),
-        content: SingleChildScrollView(
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Text(strings.offlineGuideStep1, style: const TextStyle(fontSize: 13, height: 1.4, color: Colors.white70)),
-              const SizedBox(height: 12),
-              Container(
-                padding: const EdgeInsets.all(10),
-                decoration: BoxDecoration(
-                  color: AppTheme.recoveryGood.withOpacity(0.12),
-                  borderRadius: BorderRadius.circular(8),
-                  border: Border.all(color: AppTheme.recoveryGood.withOpacity(0.3)),
-                ),
-                child: Text(
-                  strings.offlineGuideStep2,
-                  style: const TextStyle(fontSize: 13, height: 1.4, color: AppTheme.recoveryGood, fontWeight: FontWeight.w600),
-                ),
-              ),
-              const SizedBox(height: 12),
-              Text(strings.offlineGuideStep3, style: const TextStyle(fontSize: 13, height: 1.4, color: Colors.white70)),
-              const SizedBox(height: 12),
-              Text(strings.offlineGuideStep4, style: const TextStyle(fontSize: 13, height: 1.4, color: AppTheme.polarCyan)),
-            ],
-          ),
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(ctx),
-            child: Text(strings.gotIt, style: const TextStyle(color: AppTheme.polarCyan)),
-          ),
-        ],
-      ),
-    );
-  }
-
-  Widget _buildLatestRecoveryCard(
-      BuildContext context, SleepSession session, AppStrings strings) {
-    final hours = (session.durationMinutes / 60.0).toStringAsFixed(1);
-
-    return Card(
-      child: Padding(
-        padding: const EdgeInsets.all(18),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Row(
-              mainAxisAlignment: MainAxisAlignment.spaceBetween,
-              children: [
-                Text(
-                  strings.lastNightRecovery,
-                  style: const TextStyle(
-                    fontSize: 15,
-                    fontWeight: FontWeight.w700,
-                    color: Colors.white,
-                  ),
-                ),
-                const Icon(Icons.chevron_right, color: Colors.white38),
-              ],
-            ),
-            const SizedBox(height: 16),
-            Row(
-              children: [
-                RecoveryGauge(
-                  score: session.recoveryScore,
-                  size: 130,
-                  subtitle: '$hours ${strings.hrs}',
-                ),
-                const SizedBox(width: 18),
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      _buildMetricRow(
-                        strings.restingHrLowest,
-                        '${session.restingHr.round()} ${strings.bpm}',
-                        Icons.favorite,
-                        AppTheme.polarRed,
-                      ),
-                      const SizedBox(height: 10),
-                      _buildMetricRow(
-                        strings.hrvTitle,
-                        session.hasHrvData
-                            ? '${session.avgRmssd.round()} ${strings.ms}'
-                            : strings.hrvUnavailableShort,
-                        Icons.insights,
-                        session.hasHrvData ? AppTheme.polarCyan : Colors.amber,
-                      ),
-                      const SizedBox(height: 10),
-                      _buildMetricRow(
-                        strings.deep,
-                        '${session.deepPercentage.round()}%',
-                        Icons.waves,
-                        AppTheme.deepColor,
-                      ),
-                    ],
-                  ),
-                ),
-              ],
-            ),
-          ],
-        ),
-      ),
-    );
-  }
-
-  Widget _buildMetricRow(String label, String value, IconData icon, Color color) {
-    return Row(
-      children: [
-        Icon(icon, size: 16, color: color),
-        const SizedBox(width: 8),
-        Expanded(
-          child: Text(
-            label,
-            style: const TextStyle(fontSize: 12, color: Colors.white60),
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-          ),
-        ),
-        const SizedBox(width: 6),
-        Text(
-          value,
-          style: const TextStyle(fontSize: 13, fontWeight: FontWeight.bold, color: Colors.white),
-        ),
-      ],
-    );
-  }
-
-  Widget _buildEmptyRecoveryCard(AppStrings strings) {
-    return Card(
-      child: Padding(
-        padding: const EdgeInsets.all(24),
-        child: Center(
-          child: Column(
-            children: [
-              Icon(Icons.bedtime_outlined, size: 40, color: Colors.white.withOpacity(0.3)),
-              const SizedBox(height: 12),
-              Text(
-                strings.noSleepRecorded,
-                style: const TextStyle(color: Colors.white70, fontWeight: FontWeight.w600),
-              ),
-              const SizedBox(height: 4),
-              Text(
-                strings.noSleepRecordedDesc,
-                textAlign: TextAlign.center,
-                style: const TextStyle(color: Colors.white38, fontSize: 12),
-              ),
-            ],
-          ),
-        ),
-      ),
-    );
   }
 }

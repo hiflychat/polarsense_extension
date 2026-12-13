@@ -159,31 +159,61 @@ class AppStrings {
   String get hypnogramLegendLight => isZh ? '浅睡 (Light)' : 'Light';
   String get hypnogramLegendDeep => isZh ? '深睡 (Deep)' : 'Deep';
   String get hypnogramAxisNote => isZh
-      ? '横轴：时间（每格 30 秒） ·  纵轴：深睡 → 浅睡 → REM(快速眼动做梦期) → 清醒'
-      : 'X-axis: Time (30s epochs)  ·  Y-axis: Deep → Light → REM → Wake';
+      ? '横轴：时间（每格 30 秒） · 纵轴：深睡 → 浅睡 → REM → 清醒'
+      : 'X-axis: Time (30s epochs) · Y-axis: Deep → Light → REM → Wake';
+  String get hypnogramScrubHint => isZh
+      ? '按住或滑动图谱查看任意时刻心率与分期'
+      : 'Touch & drag chart to inspect stage & HR';
   String get recoveryBadgeLabel => isZh ? '恢复评分' : 'RECOVERY';
-  String recoveryStatusLabel(int score) {
+  String get napBadgeLabel => isZh ? '小睡评分' : 'NAP SCORE';
+  String get napModeChip => isZh ? '小睡模式' : 'Nap Mode';
+  String recoveryStatusLabel(int score, {bool isNap = false}) {
+    if (isNap) {
+      return score >= 75
+          ? (isZh ? '高效小睡休整' : 'Restorative Nap')
+          : (isZh ? '轻度小睡放松' : 'Light Nap');
+    }
     if (score >= 85) return isZh ? '最佳恢复状态' : 'Optimal Recovery';
     if (score >= 70) return isZh ? '恢复良好' : 'Good Recovery';
     if (score >= 50) return isZh ? '恢复一般' : 'Moderate Recovery';
     return isZh ? '恢复欠佳 / 疲劳偏高' : 'Suboptimal / High Fatigue';
   }
-  String get totalSleep => isZh ? '监测总时长' : 'Time in Bed';
+  String get totalSleep => isZh ? '有效睡眠' : 'Asleep';
   String actualSleepEfficiencySub(int actualMin, double efficiencyPct) {
     final h = actualMin ~/ 60;
     final m = actualMin % 60;
     return isZh
-        ? '有效睡眠 ${h}小时${m}分钟 · 效率 ${efficiencyPct.round()}%'
-        : 'Asleep ${h}h ${m}m · Efficiency ${efficiencyPct.round()}%';
+        ? '卧床效率 ${efficiencyPct.round()}% · 有效 ${h}h${m}m'
+        : 'Efficiency ${efficiencyPct.round()}% · Asleep ${h}h ${m}m';
   }
-  String get restingHrLowest => isZh ? '夜间静息心率' : 'Resting HR';
-  String get restingHrDesc => isZh ? '整夜最低 10% 分位心率' : 'Overnight lowest 10%';
-  String get hrvTitle => isZh ? '心率变异性 (HRV)' : 'HRV (RMSSD)';
-  String get hrvDesc => isZh ? '自主神经系统修复指标' : 'Autonomic recovery (RMSSD)';
+  String timeInBedEfficiencySub(int tibMin, double efficiencyPct) {
+    final h = tibMin ~/ 60;
+    final m = tibMin % 60;
+    return isZh
+        ? '卧床 ${h}小时${m}分 · 效率 ${efficiencyPct.round()}%'
+        : 'In bed ${h}h ${m}m · ${efficiencyPct.round()}% eff.';
+  }
+  String get restingHrLowest => isZh ? '静息心率' : 'Resting HR';
+  String get restingHrDesc => isZh ? '睡眠段最低 10% 分位' : 'Asleep 10th percentile';
+  String rhrDeltaLabel(double delta) {
+    final sign = delta >= 0 ? '+' : '';
+    return isZh
+        ? '较 14 天基线 $sign${delta.toStringAsFixed(1)} bpm'
+        : '$sign${delta.toStringAsFixed(1)} bpm vs 14d avg';
+  }
+  String get hrvTitle => isZh ? 'HRV 变异性' : 'HRV (RMSSD)';
+  String get hrvDesc => isZh ? '自主神经修复指标' : 'Vagal recovery index';
+  String get nocturnalDipTitle => isZh ? '夜间心率下潜' : 'Nocturnal HR Dip';
+  String get nocturnalDipDesc => isZh ? '中位心率较谷值降幅' : 'Median to P10 HR drop';
+  String get sleepBoundaryTitle => isZh ? '入睡与连续性' : 'Onset & Continuity';
+  String sleepBoundaryValue(int solMin) => isZh ? '$solMin 分' : '${solMin}m';
+  String sleepBoundarySub(int wasoMin, int awakenings) => isZh
+      ? '入睡后清醒 ${wasoMin}分 · 唤醒 $awakenings 次'
+      : 'WASO ${wasoMin}m · $awakenings wake(s)';
   String get hrvUnavailableShort => isZh ? '需 PPI' : 'N/A';
   String get hrvUnavailableDesc => isZh
-      ? '绿灯离线仅心率模式暂不支持 HRV'
-      : 'Unavailable in 1Hz HR-only offline mode';
+      ? '绿灯 1Hz 模式不含原始 PPI'
+      : 'Unavailable in 1Hz HR-only mode';
   String get healthSync => isZh ? '健康生态同步' : 'Health Sync';
   String get healthEcosystemSub => isZh ? 'Apple 健康 / Health Connect' : 'HealthKit / Health Connect';
   String get synced => isZh ? '已同步' : 'Synced';
@@ -193,80 +223,87 @@ class AppStrings {
   String get syncFail => isZh ? '同步失败，请检查健康数据写入权限。' : 'Could not sync. Ensure Health permissions are granted.';
   String get noSleepEmpty => isZh ? '暂无睡眠记录' : 'No Sleep Sessions Recorded';
   String get noSleepEmptyDesc => isZh
-      ? '今晚佩戴手环入睡，在首页点击“开始睡眠监测”，晨起即可查看详细恢复分析。'
-      : 'Connect your Polar Verity Sense and tap "Start Sleep Session" on the Home tab to record your overnight sleep stages.';
+      ? '今晚佩戴手环入睡，晨起同步或开启实时监测，即可查看专属睡眠与恢复报告。'
+      : 'Wear your Polar Verity Sense tonight and sync or track live to view your recovery report.';
   String get noEpochData => isZh ? '该会话无详细分期数据' : 'No epoch data recorded for this session';
 
   // Recovery breakdown
   String get durationFactor => isZh ? '时长贡献 (30%)' : 'Duration (30%)';
-  String get stageRatioFactor => isZh ? '深度+REM贡献 (30%)' : 'Deep+REM (30%)';
-  String get hrvFactor => isZh ? 'HRV指数贡献 (40%)' : 'HRV Index (40%)';
-  String durationFactorWeighted(int pct) => isZh ? '时长贡献 ($pct%)' : 'Duration ($pct%)';
-  String stageRatioFactorWeighted(int pct) => isZh ? '深度+REM贡献 ($pct%)' : 'Deep+REM ($pct%)';
+  String get stageRatioFactor => isZh ? '深睡与结构 (30%)' : 'Architecture (30%)';
+  String get hrvFactor => isZh ? 'HRV 指数 (30%)' : 'HRV Index (30%)';
+  String durationFactorWeighted(int pct) => isZh ? '睡眠时长 ($pct%)' : 'Duration ($pct%)';
+  String stageRatioFactorWeighted(int pct) => isZh ? '结构与效率 ($pct%)' : 'Architecture ($pct%)';
+  String hrvFactorWeighted(int pct) => isZh ? 'HRV 恢复 ($pct%)' : 'HRV Recovery ($pct%)';
+  String autonomicHrFactorWeighted(int pct) => isZh ? '心率自主神经 ($pct%)' : 'Autonomic HR ($pct%)';
   String get hrvFactorUnavailable => isZh ? 'HRV 指数 (需 PPI 模式)' : 'HRV Index (Needs PPI)';
 
   String dataSourceLabel(String source) {
     switch (source) {
       case SleepSession.sourceOfflinePpi:
-        return isZh ? '数据来源：手环离线 PPI 精确录制' : 'Source: Offline Sensor PPI';
+        return isZh ? '离线 PPI 高精度录制 · v2 引擎' : 'Offline Sensor PPI · v2 Engine';
       case SleepSession.sourceOfflineHrOnly:
-        return isZh ? '数据来源：手环绿灯离线录制 (仅 1Hz 心率)' : 'Source: Green-LED Offline (1Hz HR)';
+        return isZh ? '绿灯 1Hz 离线录制 · v2 去趋势引擎' : 'Green-LED 1Hz Offline · v2 Engine';
       default:
-        return isZh ? '数据来源：实时蓝牙高精度监测 (ACC + PPI)' : 'Source: Live BLE Precision (ACC + PPI)';
+        return isZh ? '蓝牙实时监测 (ACC+PPI) · v2 引擎' : 'Live BLE (ACC+PPI) · v2 Engine';
     }
   }
 
   String get hrOnlyModeNotice => isZh
-      ? '说明：绿灯独立录制仅存储 1Hz 每分钟心率 (BPM)，不含原始脉搏间期 (PPI) 与三轴加速度。当前分期已自动采用“个人静息心率+短时心率波动率”模型估算，恢复评分按睡眠时长 50% + 深睡/REM 比例 50% 公平权重计算，未伪造 RMSSD 数值。'
-      : 'Note: Standalone Green-LED mode records 1Hz HR (BPM) without raw PPI or ACC streams. Sleep stages are estimated from nocturnal HR nadir & short-term variability, and Recovery Score uses 50% Duration + 50% Deep/REM weighting.';
+      ? '绿灯独立录制仅记录 1Hz 心率 (BPM)，不含原始 PPI 与加速度。v2 引擎采用「75 分钟局部去趋势心率 + HMM 维特比时序解码」识别深睡/REM，并引入「静息心率相对 14 天基线偏离 (ΔRHR) + 夜间下潜幅度」评估自主神经恢复。若需真实 HRV，建议睡前通过本 App 开启手环离线 PPI 录制或实时蓝牙监测。'
+      : 'Standalone Green-LED mode records 1Hz HR (BPM) without raw PPI or ACC. The v2 engine uses 75-min circadian-detrended HR + HMM Viterbi decoding for staging, and scores autonomic recovery via RHR delta vs 14d baseline + nocturnal HR dip. Start offline recording from the Sensor tab for PPI HRV.';
 
-  String get metricGlossaryTitle => isZh ? '名词与缩写图注' : 'Terminology Legend';
-  String get diagnosticInsightsTitle => isZh ? '深度睡眠与整夜生理诊断分析' : 'Overnight Sleep Depth Diagnostics';
+  String get metricGlossaryTitle => isZh ? '名词与算法图注' : 'Terminology & Algorithm Legend';
+  String get diagnosticInsightsTitle => isZh ? '整夜生理洞察' : 'Overnight Insights';
   String get diagHrRangeLabel => isZh ? '心率分布 (P10 / 中位 / 峰值)' : 'HR Profile (P10 / Med / Max)';
-  String get diagHalfNightLabel => isZh ? '前半夜 vs 后半夜均值' : '1st Half vs 2nd Half HR';
+  String get diagHalfNightLabel => isZh ? '前半夜 vs 后半夜心率' : '1st vs 2nd Half Mean HR';
+  String get diagNadirTimeLabel => isZh ? '整夜心率最低谷时刻' : 'Overnight HR Nadir Time';
   String get diagLongestDeepLabel => isZh ? '最长连续深睡段' : 'Longest Deep Bout';
-  String get diagMotionLabel => isZh ? '微动与活跃体动占比' : 'Subtle / Active Motion Share';
+  String get diagMotionLabel => isZh ? '微动 / 活跃体动占比' : 'Subtle / Active Motion';
 
   String insightText(SleepInsightCode code) {
     switch (code) {
       case SleepInsightCode.healthyRestorative:
         return isZh
-            ? '• 睡眠结构均衡：深睡与 REM 占比理想且效率良好，体能与自主神经得到充分修复。'
-            : '• Balanced restorative sleep: healthy Deep/REM proportions and strong sleep efficiency.';
+            ? '睡眠结构均衡，深睡与 REM 比例及睡眠效率均处于健康区间，体能与神经修复充分。'
+            : 'Balanced restorative sleep with healthy Deep/REM proportions and strong efficiency.';
+      case SleepInsightCode.napDetectedNote:
+        return isZh
+            ? '本次记录不足 3 小时，已自动归类为「小睡模式」，按 20–95 分钟午休模型评估，不会拉低夜间 14 天个人基线。'
+            : 'Session under 3 hours classified as Nap Mode; scored on a restorative nap curve without affecting overnight 14-day baselines.';
       case SleepInsightCode.lowDeepPossibleStrictFilter:
         return isZh
-            ? '• 偏低深睡归因提示：当前记录包含大量轻度微动 (0.01–0.025g) 或处于旧版较严的呼吸心率波动阈值下。v1.0.19 已校准上臂呼吸微噪容限与心率谷值基准；若传感器内仍存有原文件，可在右上角清除本地记录后重新同步重算。'
-            : '• Low deep sleep alert: significant subtle arm motion (0.01–0.025g) or prior strict RSA bounds likely filtered deep bouts. Delete local record & re-sync to reprocess with v1.0.19 calibrated thresholds.';
+            ? '深睡占比偏低，可能与夜间微动偏多、佩戴松动或浅睡片段偏长有关，建议睡前稳固佩戴传感器。'
+            : 'Deep sleep share is low, possibly due to restless micro-motion or loose sensor contact.';
       case SleepInsightCode.elevatedFirstHalfHr:
         return isZh
-            ? '• 前半夜心率偏高：入睡前半段心率明显高于后半段，常见于睡前较晚进食、咖啡因/饮酒、晚间剧烈运动或压力未卸载，抑制了黄金前半夜深睡眠进入。'
-            : '• Elevated 1st-half HR: early-night HR stayed higher than late-night, often due to late meals, caffeine, alcohol, or evening stress delaying slow-wave entry.';
+            ? '前半夜心率高于后半夜，常见于晚间进食、咖啡因/饮酒、睡前运动或压力未卸载；v2 引擎已通过局部去趋势曲线尽可能保留前半夜慢波深睡。'
+            : '1st-half HR stayed above 2nd-half (common after late meals, caffeine, alcohol, or stress). The v2 detrended model still captures local slow-wave troughs.';
       case SleepInsightCode.narrowNocturnalDip:
         return isZh
-            ? '• 夜间心率下潜幅度较小（中位心率与 P10 谷值差 < 3 次/分）：交感神经整夜偏紧张，整体深度恢复余量受限。'
-            : '• Shallow nocturnal HR dip (< 3 BPM between median and P10): sympathetic tone remained relatively elevated overnight.';
+            ? '夜间心率下潜幅度偏窄（中位与 P10 谷值差 < 3 次/分），交感神经整夜略偏活跃，建议次日适度放松恢复。'
+            : 'Shallow nocturnal HR dip (< 3 BPM from median to P10), suggesting mildly elevated overnight sympathetic tone.';
       case SleepInsightCode.fragmentedWakeOrMotion:
         return isZh
-            ? '• 睡眠存在翻身或微觉醒片段：较高体动占比或偏低睡眠效率打断了连续慢波周期，建议检查睡眠环境与传感器佩戴松紧度（需稳固贴肤）。'
-            : '• Fragmented sleep / motion spikes: restless movement or low sleep efficiency interrupted slow-wave cycles. Ensure snug skin contact.';
+            ? '夜间存在翻身或清醒中断，影响了连续慢波周期，可检查睡眠环境温度与手环贴肤稳固度。'
+            : 'Wake interruptions or restless motion fragmented continuous cycles; check sleep environment and strap fit.';
       case SleepInsightCode.hrOnlyCalibrationNote:
         return isZh
-            ? '• 仅心率离线模式说明：该夜由绿灯离线文件（1Hz BPM）估算，深度与 REM 占比会随当夜静息心率曲线变化；需最高分期精度建议开启 App「实时蓝牙在线」。'
-            : '• HR-only offline mode: stages estimated from 1Hz BPM nadir & volatility; use Live BLE mode for highest ACC+PPI precision.';
+            ? '本夜由绿灯 1Hz 心率经 v2 去趋势 HMM 引擎分期，自主神经维度由静息心率基线偏离与心率下潜评估。'
+            : 'Staged from 1Hz HR via v2 detrended HMM; autonomic score reflects RHR delta & nocturnal HR dip.';
     }
   }
   List<({String term, String desc})> get glossaryItems => isZh
       ? [
-          (term: 'REM (快速眼动期)', desc: '大脑活跃与做梦阶段，心率波动较大，主要完成情绪调节与记忆巩固，健康成人通常占 20%–25%。'),
-          (term: 'HRV / RMSSD', desc: '心率变异性与相邻心跳间期差值的均方根（单位：毫秒 ms），数值越高通常代表副交感神经修复越充分，须基于 PPI 脉冲间期测量。'),
-          (term: 'RHR / BPM', desc: '夜间静息心率（取整夜最低 10% 分位）与每分钟心跳次数（Beats Per Minute）。'),
-          (term: '恢复评分构成', desc: '基于 7–9 小时睡眠时长、深睡+REM 目标占比（35%–50%）及 14 天个人 HRV 基线综合评估；缺 PPI 时按时长与结构 50%/50% 计分。'),
+          (term: 'v2 HMM 生理时序引擎', desc: '结合 75 分钟局部去趋势心率、多尺度波动与昼夜节律先验，经维特比算法全局解码睡眠周期，有效防止前半夜深睡被平直基线误判。'),
+          (term: '深睡 / REM 占比口径', desc: '临床标准占比以「有效睡眠时长（剔除清醒）」为分母：健康成人深睡约 15%–25%，REM 约 18%–25%。'),
+          (term: 'HRV (RMSSD) & ΔRHR', desc: 'RMSSD 反映副交感修复能力（需 PPI）；绿灯 1Hz 模式下自动启用 ΔRHR（静息心率对比 14 天基线）与夜间心率下潜作为自主神经恢复指标。'),
+          (term: 'SOL / WASO', desc: 'SOL 为入睡耗时（监测开始至连续入睡），WASO 为入睡后中间清醒总时长。'),
         ]
       : [
-          (term: 'REM Sleep', desc: 'Rapid Eye Movement sleep; vivid dreaming and memory consolidation phase (~20–25% of sleep).'),
-          (term: 'HRV / RMSSD', desc: 'Root Mean Square of Successive PPI Differences (ms); reflects vagal/parasympathetic recovery (requires PPI intervals).'),
-          (term: 'Resting HR (BPM)', desc: '10th-percentile lowest overnight heart rate in Beats Per Minute.'),
-          (term: 'Recovery Score', desc: 'Weighted composite of Duration (7–9h target), Deep+REM ratio (35–50%), and Night RMSSD vs. 14-day baseline.'),
+          (term: 'v2 HMM Sleep Engine', desc: 'Combines 75-min locally detrended HR, multi-scale volatility, circadian priors, and Viterbi decoding to prevent early-night Deep sleep loss.'),
+          (term: 'Stage Percentages (TST)', desc: 'Deep (target 15–25%) and REM (target 18–25%) targets are evaluated as shares of actual Total Sleep Time.'),
+          (term: 'HRV (RMSSD) & ΔRHR', desc: 'RMSSD measures vagal recovery (requires PPI); 1Hz HR-only mode uses RHR delta vs 14d baseline + nocturnal HR dip.'),
+          (term: 'SOL / WASO', desc: 'SOL = Sleep Onset Latency; WASO = Wake After Sleep Onset.'),
         ];
 
   String get deleteSessionTitle => isZh ? '删除本地记录' : 'Delete Local Record';
@@ -330,9 +367,16 @@ class AppStrings {
 
   // Settings Screen
   String get settingsTitle => isZh ? '系统设置' : 'Settings';
-  String get languageSetting => isZh ? '语言设置 / Language' : 'Language';
+  String get appearanceSetting => isZh ? '外观主题' : 'Appearance';
+  String get themeSystem => isZh ? '跟随系统' : 'System';
+  String get themeLight => isZh ? '浅色' : 'Light';
+  String get themeDark => isZh ? '深色' : 'Dark';
+  String get languageSetting => isZh ? '语言 / Language' : 'Language';
   String get simplifiedChinese => '简体中文';
   String get english => 'English';
+  String get aboutAppSubtitle => isZh
+      ? '基于 Polar Verity Sense 的极简睡眠分期、自主神经恢复与防久坐监测助手。'
+      : 'Minimalist sleep staging, autonomic recovery, and posture companion for Polar Verity Sense.';
   String get sedentaryAlertInterval => isZh ? '久坐提醒间隔' : 'Sedentary Alert Interval';
   String get minutesSuffix => isZh ? '分钟' : 'minutes';
   String get backgroundExecution => isZh ? '后台长连接保活' : 'Background Execution';

@@ -13,13 +13,14 @@ Future<void> runOfflineSyncWithModal({
   required WidgetRef ref,
   required AppStrings strings,
 }) async {
+  final p = AppTheme.of(context);
   final bleManager = ref.read(polarBleManagerProvider);
   if (bleManager.connectionState == BleConnectionState.disconnected &&
       !bleManager.isMockMode) {
     ScaffoldMessenger.of(context).showSnackBar(
       SnackBar(
         content: Text(strings.pleaseConnectSenseFirst),
-        backgroundColor: AppTheme.polarRed,
+        backgroundColor: p.recoveryLow,
       ),
     );
     return;
@@ -32,41 +33,42 @@ Future<void> runOfflineSyncWithModal({
     context: context,
     isDismissible: false,
     enableDrag: false,
-    backgroundColor: AppTheme.darkCard,
+    backgroundColor: p.surface,
     shape: const RoundedRectangleBorder(
-      borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
+      borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
     ),
     builder: (ctx) {
       return StatefulBuilder(
         builder: (context, setModalState) {
           modalSetState = setModalState;
+          final mp = AppTheme.of(context);
           return Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 28),
+            padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 30),
             child: Column(
               mainAxisSize: MainAxisSize.min,
               children: [
-                const SizedBox(
-                  width: 36,
-                  height: 36,
+                SizedBox(
+                  width: 34,
+                  height: 34,
                   child: CircularProgressIndicator(
-                    strokeWidth: 3,
-                    color: AppTheme.polarCyan,
+                    strokeWidth: 2.8,
+                    color: mp.accent,
                   ),
                 ),
-                const SizedBox(height: 20),
+                const SizedBox(height: 18),
                 Text(
                   strings.syncOfflineSleep,
-                  style: const TextStyle(
+                  style: TextStyle(
                     fontSize: 16,
-                    fontWeight: FontWeight.bold,
-                    color: Colors.white,
+                    fontWeight: FontWeight.w700,
+                    color: mp.textPrimary,
                   ),
                 ),
-                const SizedBox(height: 10),
+                const SizedBox(height: 8),
                 Text(
                   progressMessage,
                   textAlign: TextAlign.center,
-                  style: const TextStyle(fontSize: 13, color: Colors.white70),
+                  style: TextStyle(fontSize: 13, color: mp.textSecondary),
                 ),
               ],
             ),
@@ -99,9 +101,9 @@ Future<void> runOfflineSyncWithModal({
     ScaffoldMessenger.of(context).showSnackBar(
       SnackBar(
         content: Text(
-          '$prefix (${session.durationFormatted}, ${strings.lastNightRecovery}: ${session.recoveryScore})',
+          '$prefix (${session.formattedDuration(isZh: strings.isZh)}, ${strings.recoveryBadgeLabel}: ${session.recoveryScore})',
         ),
-        backgroundColor: AppTheme.recoveryGood,
+        backgroundColor: p.recoveryGood,
         duration: const Duration(seconds: 4),
       ),
     );
@@ -115,6 +117,7 @@ void showOfflineSyncGuideOrErrorDialog(
   AppStrings strings,
   OfflineSyncResult result,
 ) {
+  final p = AppTheme.of(context);
   final isZh = strings.isZh;
   final rawErr = result.errorMessage ?? '';
   final isBusy = rawErr.contains('SYSTEM_BUSY') || rawErr.contains('202');
@@ -140,89 +143,90 @@ void showOfflineSyncGuideOrErrorDialog(
 
   showDialog(
     context: context,
-    builder: (ctx) => AlertDialog(
-      backgroundColor: AppTheme.darkCard,
-      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
-      title: Row(
-        children: [
-          Icon(
-            rawErr.isNotEmpty ? Icons.error_outline : Icons.info_outline,
-            color: rawErr.isNotEmpty ? AppTheme.polarRed : AppTheme.polarCyan,
-            size: 22,
-          ),
-          const SizedBox(width: 8),
-          Expanded(
-            child: Text(
-              strings.offlineGuideDialogTitle,
-              style: const TextStyle(
-                fontSize: 16,
-                fontWeight: FontWeight.bold,
-                color: Colors.white,
-              ),
-            ),
-          ),
-        ],
-      ),
-      content: SingleChildScrollView(
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          mainAxisSize: MainAxisSize.min,
+    builder: (ctx) {
+      final dp = AppTheme.of(ctx);
+      return AlertDialog(
+        title: Row(
           children: [
-            Text(
-              headline,
-              style: TextStyle(
-                fontSize: 13,
-                color: rawErr.isNotEmpty ? Colors.orangeAccent : Colors.white70,
-                fontWeight: FontWeight.w600,
+            Icon(
+              rawErr.isNotEmpty ? Icons.error_outline_rounded : Icons.info_outline_rounded,
+              color: rawErr.isNotEmpty ? dp.recoveryLow : dp.accent,
+              size: 22,
+            ),
+            const SizedBox(width: 8),
+            Expanded(
+              child: Text(
+                strings.offlineGuideDialogTitle,
+                style: TextStyle(
+                  fontSize: 16,
+                  fontWeight: FontWeight.w700,
+                  color: dp.textPrimary,
+                ),
               ),
             ),
-            const SizedBox(height: 14),
-            _buildGuideStep(strings.offlineGuideStep1),
-            const SizedBox(height: 8),
-            _buildGuideStep(strings.offlineGuideStep2),
-            const SizedBox(height: 8),
-            _buildGuideStep(strings.offlineGuideStep3),
-            const SizedBox(height: 8),
-            _buildGuideStep(strings.offlineGuideStep4),
-            if (diagText.isNotEmpty) ...[
-              const SizedBox(height: 12),
-              Text(
-                isZh ? '设备存储诊断详情：' : 'Device Storage Diagnostics:',
-                style: const TextStyle(
-                  fontSize: 11,
-                  color: Colors.white54,
-                  fontWeight: FontWeight.bold,
-                ),
-              ),
-              const SizedBox(height: 4),
-              Container(
-                width: double.infinity,
-                padding: const EdgeInsets.all(8),
-                decoration: BoxDecoration(
-                  color: Colors.black38,
-                  borderRadius: BorderRadius.circular(8),
-                  border: Border.all(color: Colors.white12),
-                ),
-                child: Text(
-                  diagText,
-                  style: const TextStyle(
-                    fontSize: 10,
-                    fontFamily: 'monospace',
-                    color: Colors.white60,
-                  ),
-                ),
-              ),
-            ],
           ],
         ),
-      ),
-      actions: [
-        TextButton(
-          onPressed: () => Navigator.of(ctx).pop(),
-          child: Text(strings.ok, style: const TextStyle(color: AppTheme.polarCyan)),
+        content: SingleChildScrollView(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Text(
+                headline,
+                style: TextStyle(
+                  fontSize: 13,
+                  color: rawErr.isNotEmpty ? dp.recoveryModerate : dp.textSecondary,
+                  fontWeight: FontWeight.w600,
+                  height: 1.4,
+                ),
+              ),
+              const SizedBox(height: 14),
+              _buildGuideStep(strings.offlineGuideStep1, dp),
+              const SizedBox(height: 8),
+              _buildGuideStep(strings.offlineGuideStep2, dp),
+              const SizedBox(height: 8),
+              _buildGuideStep(strings.offlineGuideStep3, dp),
+              const SizedBox(height: 8),
+              _buildGuideStep(strings.offlineGuideStep4, dp),
+              if (diagText.isNotEmpty) ...[
+                const SizedBox(height: 12),
+                Text(
+                  isZh ? '设备存储诊断详情：' : 'Device Storage Diagnostics:',
+                  style: TextStyle(
+                    fontSize: 11,
+                    color: dp.textMuted,
+                    fontWeight: FontWeight.w700,
+                  ),
+                ),
+                const SizedBox(height: 4),
+                Container(
+                  width: double.infinity,
+                  padding: const EdgeInsets.all(10),
+                  decoration: BoxDecoration(
+                    color: dp.surfaceAlt,
+                    borderRadius: BorderRadius.circular(10),
+                  ),
+                  child: Text(
+                    diagText,
+                    style: TextStyle(
+                      fontSize: 10.5,
+                      fontFamily: 'monospace',
+                      color: dp.textSecondary,
+                    ),
+                  ),
+                ),
+              ],
+            ],
+          ),
         ),
-      ],
-    ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(ctx).pop(),
+            child: Text(strings.ok, style: TextStyle(color: dp.accent)),
+          ),
+        ],
+      );
+    },
   );
 }
 
@@ -267,18 +271,17 @@ String _formatDiagnostics(Map<String, dynamic>? diag, AppStrings strings) {
   return buf.toString().trim();
 }
 
-Widget _buildGuideStep(String step) {
+Widget _buildGuideStep(String step, AppPalette p) {
   return Container(
     width: double.infinity,
-    padding: const EdgeInsets.all(10),
+    padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
     decoration: BoxDecoration(
-      color: AppTheme.darkBackground,
-      borderRadius: BorderRadius.circular(8),
-      border: Border.all(color: AppTheme.darkBorder),
+      color: p.surfaceAlt,
+      borderRadius: BorderRadius.circular(10),
     ),
     child: Text(
       step,
-      style: const TextStyle(fontSize: 12, color: Colors.white70, height: 1.4),
+      style: TextStyle(fontSize: 12, color: p.textSecondary, height: 1.45),
     ),
   );
 }

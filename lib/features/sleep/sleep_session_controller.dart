@@ -46,6 +46,8 @@ class SleepHistoryState {
   final SleepSession? selectedSession;
   final List<SleepEpoch> selectedEpochs;
   final double baseline14DayRmssd;
+  final double baselineRestingHr;
+  final int baselineHrSampleCount;
   final bool isLoading;
 
   SleepHistoryState({
@@ -53,6 +55,8 @@ class SleepHistoryState {
     this.selectedSession,
     this.selectedEpochs = const [],
     this.baseline14DayRmssd = 42.0,
+    this.baselineRestingHr = 60.0,
+    this.baselineHrSampleCount = 0,
     this.isLoading = false,
   });
 
@@ -61,6 +65,8 @@ class SleepHistoryState {
     SleepSession? selectedSession,
     List<SleepEpoch>? selectedEpochs,
     double? baseline14DayRmssd,
+    double? baselineRestingHr,
+    int? baselineHrSampleCount,
     bool? isLoading,
   }) {
     return SleepHistoryState(
@@ -68,6 +74,8 @@ class SleepHistoryState {
       selectedSession: selectedSession ?? this.selectedSession,
       selectedEpochs: selectedEpochs ?? this.selectedEpochs,
       baseline14DayRmssd: baseline14DayRmssd ?? this.baseline14DayRmssd,
+      baselineRestingHr: baselineRestingHr ?? this.baselineRestingHr,
+      baselineHrSampleCount: baselineHrSampleCount ?? this.baselineHrSampleCount,
       isLoading: isLoading ?? this.isLoading,
     );
   }
@@ -77,17 +85,56 @@ class SleepHistoryController extends StateNotifier<SleepHistoryState> {
   final HealthDatabase _database = HealthDatabase();
   final SleepEngine _sleepEngine;
   final Ref _ref;
+  bool _hasMigratedLegacySessions = false;
 
   SleepHistoryController(this._sleepEngine, this._ref)
       : super(SleepHistoryState(sessions: [], isLoading: true)) {
     loadSessions();
   }
 
+  /// Silently upgrades any locally stored v1 sleep sessions to v2 HMM/Viterbi staging
+  /// using their persisted 30-second epoch timeline. Runs once automatically after update.
+  Future<void> _silentlyMigrateLegacySessions() async {
+    if (_hasMigratedLegacySessions) return;
+    _hasMigratedLegacySessions = true;
+
+    try {
+      final legacySessions = await _database.getSessionsNeedingReanalysis();
+      if (legacySessions.isEmpty) return;
+
+      debugPrint('[SleepMigration] Silently upgrading ${legacySessions.length} historical session(s) to v2...');
+      for (final oldSession in legacySessions) {
+        final epochs = await _database.getSleepEpochs(oldSession.id);
+        final hrStats = await _database.getBaselineRestingHrStats(excludeSessionId: oldSession.id);
+        final rmssdStats = await _database.get14DayBaselineRmssdStats(excludeSessionId: oldSession.id);
+
+        final upgraded = SleepEngine.reanalyzeStoredSession(
+          existingSession: oldSession,
+          existingEpochs: epochs,
+          priorBaselineRestingHr: hrStats.value,
+          priorHrSampleCount: hrStats.sampleCount,
+          priorBaseline14DayRmssd: rmssdStats.value,
+          priorRmssdSampleCount: rmssdStats.sampleCount,
+        );
+
+        if (upgraded != null) {
+          await _database.replaceSessionAndEpochs(upgraded.session, upgraded.epochs);
+        }
+      }
+      debugPrint('[SleepMigration] Historical sleep migration complete.');
+    } catch (e) {
+      debugPrint('[SleepMigration] Silent migration error: $e');
+    }
+  }
+
   Future<void> loadSessions() async {
     try {
       state = state.copyWith(isLoading: true);
+      await _silentlyMigrateLegacySessions();
+
       final sessions = await _database.getSleepSessions(limit: 30);
-      final baselineRmssd = await _database.get14DayBaselineRmssd();
+      final rmssdStats = await _database.get14DayBaselineRmssdStats();
+      final hrStats = await _database.getBaselineRestingHrStats();
       SleepSession? selected;
       List<SleepEpoch> epochs = [];
 
@@ -104,7 +151,9 @@ class SleepHistoryController extends StateNotifier<SleepHistoryState> {
         sessions: sessions,
         selectedSession: selected,
         selectedEpochs: epochs,
-        baseline14DayRmssd: baselineRmssd,
+        baseline14DayRmssd: rmssdStats.value,
+        baselineRestingHr: hrStats.value,
+        baselineHrSampleCount: hrStats.sampleCount,
         isLoading: false,
       );
     } catch (e) {

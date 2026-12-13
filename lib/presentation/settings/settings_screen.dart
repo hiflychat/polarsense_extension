@@ -30,7 +30,9 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
   @override
   Widget build(BuildContext context) {
     final strings = ref.watch(stringsProvider);
+    final p = AppTheme.of(context);
     final currentLanguage = ref.watch(appLanguageProvider);
+    final currentTheme = ref.watch(themeModeProvider);
     final alertThresholdMinutes = ref.watch(
       sedentaryStatusProvider.select((s) => s.alertThresholdMinutes),
     );
@@ -40,142 +42,155 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
 
     return Scaffold(
       appBar: AppBar(
-        title: Text(strings.settingsTitle),
+        title: Padding(
+          padding: const EdgeInsets.only(left: 4),
+          child: Text(strings.settingsTitle),
+        ),
       ),
       body: ListView(
-        padding: const EdgeInsets.all(16),
+        padding: const EdgeInsets.fromLTRB(16, 8, 16, 32),
         children: [
-          // 0. Language Selector (中英双语设置)
-          _buildSectionHeader(strings.languageSetting),
+          // 1. Appearance & Language Card
+          _buildSectionHeader(strings.appearanceSetting, p),
           Card(
             child: Padding(
-              padding: const EdgeInsets.all(16),
+              padding: const EdgeInsets.all(18),
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Row(
-                    children: [
-                      const Icon(Icons.language, color: AppTheme.polarCyan, size: 22),
-                      const SizedBox(width: 10),
-                      Text(
-                        strings.languageSetting,
-                        style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 14),
-                      ),
-                    ],
+                  Text(
+                    strings.appearanceSetting,
+                    style: TextStyle(fontSize: 13.5, fontWeight: FontWeight.w600, color: p.textPrimary),
                   ),
-                  const SizedBox(height: 12),
-                  Row(
-                    children: [
-                      ChoiceChip(
-                        label: Text(strings.simplifiedChinese),
-                        selected: currentLanguage == AppLanguage.zh,
-                        selectedColor: AppTheme.polarCyan.withOpacity(0.25),
-                        labelStyle: TextStyle(
-                          color: currentLanguage == AppLanguage.zh ? AppTheme.polarCyan : Colors.white70,
-                          fontWeight: currentLanguage == AppLanguage.zh ? FontWeight.bold : FontWeight.normal,
-                        ),
-                        side: BorderSide(
-                          color: currentLanguage == AppLanguage.zh ? AppTheme.polarCyan : AppTheme.darkBorder,
-                        ),
-                        onSelected: (selected) {
-                          if (selected) {
-                            ref.read(appLanguageProvider.notifier).setLanguage(AppLanguage.zh);
-                          }
-                        },
+                  const SizedBox(height: 10),
+                  SizedBox(
+                    width: double.infinity,
+                    child: SegmentedButton<ThemeMode>(
+                      showSelectedIcon: false,
+                      style: SegmentedButton.styleFrom(
+                        backgroundColor: p.surfaceAlt,
+                        selectedBackgroundColor: p.accent,
+                        selectedForegroundColor: p.onAccent,
+                        foregroundColor: p.textSecondary,
+                        side: BorderSide(color: p.hairline),
+                        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
                       ),
-                      const SizedBox(width: 10),
-                      ChoiceChip(
-                        label: Text(strings.english),
-                        selected: currentLanguage == AppLanguage.en,
-                        selectedColor: AppTheme.polarCyan.withOpacity(0.25),
-                        labelStyle: TextStyle(
-                          color: currentLanguage == AppLanguage.en ? AppTheme.polarCyan : Colors.white70,
-                          fontWeight: currentLanguage == AppLanguage.en ? FontWeight.bold : FontWeight.normal,
-                        ),
-                        side: BorderSide(
-                          color: currentLanguage == AppLanguage.en ? AppTheme.polarCyan : AppTheme.darkBorder,
-                        ),
-                        onSelected: (selected) {
-                          if (selected) {
-                            ref.read(appLanguageProvider.notifier).setLanguage(AppLanguage.en);
-                          }
-                        },
+                      segments: [
+                        ButtonSegment(value: ThemeMode.system, label: Text(strings.themeSystem, style: const TextStyle(fontSize: 12.5))),
+                        ButtonSegment(value: ThemeMode.light, label: Text(strings.themeLight, style: const TextStyle(fontSize: 12.5))),
+                        ButtonSegment(value: ThemeMode.dark, label: Text(strings.themeDark, style: const TextStyle(fontSize: 12.5))),
+                      ],
+                      selected: {currentTheme},
+                      onSelectionChanged: (set) {
+                        if (set.isNotEmpty) {
+                          ref.read(themeModeProvider.notifier).setThemeMode(set.first);
+                        }
+                      },
+                    ),
+                  ),
+                  const Divider(height: 28),
+                  Text(
+                    strings.languageSetting,
+                    style: TextStyle(fontSize: 13.5, fontWeight: FontWeight.w600, color: p.textPrimary),
+                  ),
+                  const SizedBox(height: 10),
+                  SizedBox(
+                    width: double.infinity,
+                    child: SegmentedButton<AppLanguage>(
+                      showSelectedIcon: false,
+                      style: SegmentedButton.styleFrom(
+                        backgroundColor: p.surfaceAlt,
+                        selectedBackgroundColor: p.accent,
+                        selectedForegroundColor: p.onAccent,
+                        foregroundColor: p.textSecondary,
+                        side: BorderSide(color: p.hairline),
+                        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
                       ),
-                    ],
+                      segments: [
+                        ButtonSegment(value: AppLanguage.zh, label: Text(strings.simplifiedChinese, style: const TextStyle(fontSize: 12.5))),
+                        ButtonSegment(value: AppLanguage.en, label: Text(strings.english, style: const TextStyle(fontSize: 12.5))),
+                      ],
+                      selected: {currentLanguage},
+                      onSelectionChanged: (set) {
+                        if (set.isNotEmpty) {
+                          ref.read(appLanguageProvider.notifier).setLanguage(set.first);
+                        }
+                      },
+                    ),
                   ),
                 ],
               ),
             ),
           ),
 
-          const SizedBox(height: 20),
+          const SizedBox(height: 22),
 
-          // 1. Sedentary Alert Settings
-          _buildSectionHeader(strings.sedentaryTracker),
+          // 2. Sedentary & Night Quiet Card
+          _buildSectionHeader(strings.sedentaryTracker, p),
           Card(
             child: Padding(
-              padding: const EdgeInsets.all(16),
+              padding: const EdgeInsets.all(18),
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   Text(
                     strings.sedentaryAlertInterval,
-                    style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 14),
+                    style: TextStyle(fontWeight: FontWeight.w600, fontSize: 13.5, color: p.textPrimary),
                   ),
-                  const SizedBox(height: 6),
+                  const SizedBox(height: 4),
                   Text(
-                    strings.sedentaryAlertDesc,
-                    style: const TextStyle(fontSize: 12, color: Colors.white54),
+                    strings.walkingResetTip,
+                    style: TextStyle(fontSize: 12, color: p.textMuted),
                   ),
                   const SizedBox(height: 14),
-                  Wrap(
-                    spacing: 8,
+                  Row(
                     children: [30, 45, 60, 90].map((minutes) {
                       final isSelected = alertThresholdMinutes == minutes;
-                      return ChoiceChip(
-                        label: Text('$minutes ${strings.min}'),
-                        selected: isSelected,
-                        selectedColor: AppTheme.polarCyan.withOpacity(0.25),
-                        labelStyle: TextStyle(
-                          color: isSelected ? AppTheme.polarCyan : Colors.white70,
-                          fontWeight: isSelected ? FontWeight.bold : FontWeight.normal,
+                      return Expanded(
+                        child: Padding(
+                          padding: EdgeInsets.only(right: minutes == 90 ? 0 : 8),
+                          child: InkWell(
+                            borderRadius: BorderRadius.circular(12),
+                            onTap: () => ref.read(sedentaryStatusProvider.notifier).setThreshold(minutes),
+                            child: AnimatedContainer(
+                              duration: const Duration(milliseconds: 160),
+                              padding: const EdgeInsets.symmetric(vertical: 10),
+                              alignment: Alignment.center,
+                              decoration: BoxDecoration(
+                                color: isSelected ? p.accent : p.surfaceAlt,
+                                borderRadius: BorderRadius.circular(12),
+                              ),
+                              child: Text(
+                                '$minutes ${strings.min}',
+                                style: TextStyle(
+                                  fontSize: 12,
+                                  fontWeight: FontWeight.w700,
+                                  color: isSelected ? p.onAccent : p.textSecondary,
+                                  fontFeatures: AppTheme.tabularFigures,
+                                ),
+                              ),
+                            ),
+                          ),
                         ),
-                        side: BorderSide(
-                          color: isSelected ? AppTheme.polarCyan : AppTheme.darkBorder,
-                        ),
-                        onSelected: (_) {
-                          ref.read(sedentaryStatusProvider.notifier).setThreshold(minutes);
-                        },
                       );
                     }).toList(),
                   ),
-                  const Divider(color: AppTheme.darkBorder, height: 24),
-                  Row(
-                    children: [
-                      const Icon(Icons.directions_walk, size: 18, color: AppTheme.recoveryGood),
-                      const SizedBox(width: 8),
-                      Expanded(
-                        child: Text(
-                          strings.walkingResetTip,
-                          style: const TextStyle(fontSize: 11, color: Colors.white60),
-                        ),
-                      ),
-                    ],
-                  ),
-                  const Divider(color: AppTheme.darkBorder, height: 20),
+                  const Divider(height: 26),
                   SwitchListTile(
                     contentPadding: EdgeInsets.zero,
-                    secondary: const Icon(Icons.bedtime_outlined, color: AppTheme.remColor, size: 20),
                     title: Text(
                       strings.nightQuietModeTitle,
-                      style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w600),
+                      style: TextStyle(fontSize: 13.5, fontWeight: FontWeight.w600, color: p.textPrimary),
                     ),
-                    subtitle: Text(
-                      strings.nightQuietModeDesc,
-                      style: const TextStyle(fontSize: 11, color: Colors.white54),
+                    subtitle: Padding(
+                      padding: const EdgeInsets.only(top: 3),
+                      child: Text(
+                        strings.nightQuietModeDesc,
+                        style: TextStyle(fontSize: 11.5, color: p.textMuted, height: 1.4),
+                      ),
                     ),
                     value: nightQuietEnabled,
-                    activeColor: AppTheme.polarCyan,
+                    activeColor: p.accent,
                     onChanged: (val) {
                       ref.read(sedentaryStatusProvider.notifier).setNightQuietEnabled(val);
                     },
@@ -185,102 +200,133 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
             ),
           ),
 
-          const SizedBox(height: 20),
+          const SizedBox(height: 22),
 
-          // 2. HealthKit / Health Connect Sync
-          _buildSectionHeader(strings.healthPermissions),
+          // 3. Health Ecosystem & Background Service
+          _buildSectionHeader(strings.healthPermissions, p),
           Card(
             child: Padding(
-              padding: const EdgeInsets.all(16),
+              padding: const EdgeInsets.all(18),
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  ListTile(
-                    contentPadding: EdgeInsets.zero,
-                    leading: const CircleAvatar(
-                      backgroundColor: Colors.white12,
-                      child: Icon(Icons.favorite, color: AppTheme.polarRed),
-                    ),
-                    title: Text(
-                      Platform.isIOS
-                          ? (strings.isZh ? 'Apple HealthKit (苹果健康)' : 'Apple HealthKit')
-                          : (strings.isZh ? 'Google Health Connect (安卓健康中心)' : 'Google Health Connect'),
-                    ),
-                    subtitle: Text(
-                      strings.healthPermissionsDesc,
-                      style: const TextStyle(fontSize: 12, color: Colors.white54),
-                    ),
-                    trailing: OutlinedButton(
-                      onPressed: () => _healthService.requestPermissions(),
-                      child: Text(strings.requestAuth),
-                    ),
+                  Row(
+                    children: [
+                      Container(
+                        width: 38,
+                        height: 38,
+                        decoration: BoxDecoration(
+                          color: p.heart.withOpacity(p.isDark ? 0.14 : 0.10),
+                          borderRadius: BorderRadius.circular(12),
+                        ),
+                        child: Icon(Icons.favorite_rounded, color: p.heart, size: 20),
+                      ),
+                      const SizedBox(width: 12),
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              Platform.isIOS
+                                  ? (strings.isZh ? 'Apple 健康' : 'Apple HealthKit')
+                                  : (strings.isZh ? 'Google Health Connect' : 'Google Health Connect'),
+                              style: TextStyle(fontSize: 14, fontWeight: FontWeight.w700, color: p.textPrimary),
+                            ),
+                            const SizedBox(height: 2),
+                            Text(
+                              strings.healthPermissionsDesc,
+                              style: TextStyle(fontSize: 11.5, color: p.textMuted),
+                            ),
+                          ],
+                        ),
+                      ),
+                      const SizedBox(width: 8),
+                      OutlinedButton(
+                        style: OutlinedButton.styleFrom(
+                          foregroundColor: p.accent,
+                          side: BorderSide(color: p.accent.withOpacity(0.5)),
+                          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+                        ),
+                        onPressed: () => _healthService.requestPermissions(),
+                        child: Text(strings.requestAuth, style: const TextStyle(fontSize: 12)),
+                      ),
+                    ],
                   ),
-                  const Divider(color: AppTheme.darkBorder),
+                  const SizedBox(height: 14),
                   SizedBox(
                     width: double.infinity,
-                    child: ElevatedButton.icon(
-                      style: ElevatedButton.styleFrom(
-                        backgroundColor: AppTheme.polarCyan,
-                        foregroundColor: Colors.black,
+                    child: FilledButton.icon(
+                      style: FilledButton.styleFrom(
+                        backgroundColor: p.accent,
+                        foregroundColor: p.onAccent,
+                        padding: const EdgeInsets.symmetric(vertical: 11),
+                        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
                       ),
-                      onPressed: _isSyncingAll ? null : () => _syncAllSessions(strings),
+                      onPressed: _isSyncingAll ? null : () => _syncAllSessions(strings, p),
                       icon: _isSyncingAll
-                          ? const SizedBox(
+                          ? SizedBox(
                               width: 14,
                               height: 14,
-                              child: CircularProgressIndicator(strokeWidth: 2, color: Colors.black),
+                              child: CircularProgressIndicator(strokeWidth: 2, color: p.onAccent),
                             )
-                          : const Icon(Icons.sync, size: 18),
-                      label: Text(strings.syncAllSessions),
+                          : const Icon(Icons.sync_rounded, size: 17),
+                      label: Text(strings.syncAllSessions, style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 13)),
                     ),
+                  ),
+                  const Divider(height: 26),
+                  SwitchListTile(
+                    contentPadding: EdgeInsets.zero,
+                    title: Text(
+                      strings.backgroundExecution,
+                      style: TextStyle(fontSize: 13.5, fontWeight: FontWeight.w600, color: p.textPrimary),
+                    ),
+                    subtitle: Padding(
+                      padding: const EdgeInsets.only(top: 3),
+                      child: Text(
+                        strings.backgroundDesc,
+                        style: TextStyle(fontSize: 11.5, color: p.textMuted, height: 1.4),
+                      ),
+                    ),
+                    value: _isBackgroundActive,
+                    activeColor: p.accent,
+                    onChanged: (val) async {
+                      if (val) {
+                        await _backgroundService.startService();
+                      } else {
+                        await _backgroundService.stopService();
+                      }
+                      setState(() => _isBackgroundActive = _backgroundService.isRunning);
+                    },
                   ),
                 ],
               ),
             ),
           ),
 
-          const SizedBox(height: 20),
+          const SizedBox(height: 22),
 
-          // 3. Background Execution
-          _buildSectionHeader(strings.backgroundExecution),
-          Card(
-            child: SwitchListTile(
-              secondary: const Icon(Icons.stay_current_portrait, color: AppTheme.polarCyan),
-              title: Text(strings.backgroundExecution),
-              subtitle: Text(
-                strings.backgroundDesc,
-                style: const TextStyle(fontSize: 11, color: Colors.white54),
-              ),
-              value: _isBackgroundActive,
-              activeColor: AppTheme.polarCyan,
-              onChanged: (val) async {
-                if (val) {
-                  await _backgroundService.startService();
-                } else {
-                  await _backgroundService.stopService();
-                }
-                setState(() => _isBackgroundActive = _backgroundService.isRunning);
-              },
-            ),
-          ),
-
-          const SizedBox(height: 20),
-
-          // 4. About & SDK
-          _buildSectionHeader(strings.aboutPolarSense),
+          // 4. About Card
+          _buildSectionHeader(strings.aboutPolarSense, p),
           Card(
             child: Padding(
-              padding: const EdgeInsets.all(16),
+              padding: const EdgeInsets.all(18),
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Text(strings.aboutAppName, style: const TextStyle(fontWeight: FontWeight.bold)),
+                  Text(
+                    strings.aboutAppName,
+                    style: TextStyle(fontWeight: FontWeight.w700, fontSize: 14, color: p.textPrimary),
+                  ),
                   const SizedBox(height: 4),
-                  Text('${strings.version} 1.0.19 • Polar BLE SDK 7.12.0', style: const TextStyle(fontSize: 12, color: Colors.white54)),
+                  Text(
+                    '${strings.version} 1.0.20 · Sleep Engine v2 · Polar BLE SDK 7.12.0',
+                    style: TextStyle(fontSize: 12, color: p.accent, fontWeight: FontWeight.w500),
+                  ),
                   const SizedBox(height: 8),
                   Text(
-                    strings.hardwareSimulatorDesc,
-                    style: const TextStyle(fontSize: 12, color: Colors.white38),
+                    strings.aboutAppSubtitle,
+                    style: TextStyle(fontSize: 12, color: p.textMuted, height: 1.45),
                   ),
                 ],
               ),
@@ -291,22 +337,22 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
     );
   }
 
-  Widget _buildSectionHeader(String title) {
+  Widget _buildSectionHeader(String title, AppPalette p) {
     return Padding(
-      padding: const EdgeInsets.only(left: 4, bottom: 8),
+      padding: const EdgeInsets.only(left: 6, bottom: 8),
       child: Text(
-        title.toUpperCase(),
-        style: const TextStyle(
+        title,
+        style: TextStyle(
           fontSize: 12,
-          fontWeight: FontWeight.w700,
-          color: Colors.white54,
-          letterSpacing: 1.2,
+          fontWeight: FontWeight.w600,
+          color: p.textMuted,
+          letterSpacing: 0.4,
         ),
       ),
     );
   }
 
-  Future<void> _syncAllSessions(AppStrings strings) async {
+  Future<void> _syncAllSessions(AppStrings strings, AppPalette p) async {
     setState(() => _isSyncingAll = true);
     final count = await _healthService.syncAllUnsyncedSessions();
     setState(() => _isSyncingAll = false);
@@ -315,7 +361,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
           content: Text('${strings.sessionsSynced}: $count'),
-          backgroundColor: AppTheme.recoveryGood,
+          backgroundColor: p.recoveryGood,
         ),
       );
     }

@@ -8,18 +8,21 @@ class RecoveryGauge extends ConsumerWidget {
   final int score;
   final double size;
   final String? subtitle;
+  final bool isNap;
 
   const RecoveryGauge({
     super.key,
     required this.score,
-    this.size = 180,
+    this.size = 140,
     this.subtitle,
+    this.isNap = false,
   });
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final strings = ref.watch(stringsProvider);
-    final scoreColor = AppTheme.getRecoveryColor(score);
+    final p = AppTheme.of(context);
+    final scoreColor = isNap ? p.rem : p.recoveryColor(score);
 
     return SizedBox(
       width: size,
@@ -29,10 +32,11 @@ class RecoveryGauge extends ConsumerWidget {
         children: [
           CustomPaint(
             size: Size(size, size),
-            painter: _GaugePainter(
+            painter: _MinimalGaugePainter(
               progress: (score / 100.0).clamp(0.0, 1.0),
               activeColor: scoreColor,
-              backgroundColor: AppTheme.darkBorder,
+              trackColor: p.surfaceAlt,
+              isDark: p.isDark,
             ),
           ),
           Column(
@@ -41,28 +45,33 @@ class RecoveryGauge extends ConsumerWidget {
               Text(
                 '$score',
                 style: TextStyle(
-                  fontSize: size * 0.28,
-                  fontWeight: FontWeight.w900,
-                  color: Colors.white,
-                  letterSpacing: -1,
+                  fontSize: size * 0.29,
+                  fontWeight: FontWeight.w800,
+                  color: p.textPrimary,
+                  letterSpacing: -1.5,
+                  height: 1.0,
+                  fontFeatures: AppTheme.tabularFigures,
                 ),
               ),
+              const SizedBox(height: 4),
               Text(
-                strings.recoveryBadgeLabel,
+                isNap ? strings.napBadgeLabel : strings.recoveryBadgeLabel,
                 style: TextStyle(
-                  fontSize: size * 0.085,
-                  fontWeight: FontWeight.w700,
+                  fontSize: max(9.5, size * 0.078),
+                  fontWeight: FontWeight.w600,
                   color: scoreColor,
-                  letterSpacing: strings.isZh ? 0.5 : 1.5,
+                  letterSpacing: strings.isZh ? 0.6 : 1.3,
                 ),
               ),
               if (subtitle != null) ...[
                 const SizedBox(height: 4),
                 Text(
                   subtitle!,
-                  style: const TextStyle(
+                  style: TextStyle(
                     fontSize: 11,
-                    color: Colors.white54,
+                    color: p.textMuted,
+                    fontWeight: FontWeight.w500,
+                    fontFeatures: AppTheme.tabularFigures,
                   ),
                 ),
               ],
@@ -74,59 +83,63 @@ class RecoveryGauge extends ConsumerWidget {
   }
 }
 
-class _GaugePainter extends CustomPainter {
+class _MinimalGaugePainter extends CustomPainter {
   final double progress;
   final Color activeColor;
-  final Color backgroundColor;
+  final Color trackColor;
+  final bool isDark;
 
-  _GaugePainter({
+  _MinimalGaugePainter({
     required this.progress,
     required this.activeColor,
-    required this.backgroundColor,
+    required this.trackColor,
+    required this.isDark,
   });
 
   @override
   void paint(Canvas canvas, Size size) {
     final center = Offset(size.width / 2, size.height / 2);
-    final radius = (size.width - 24) / 2;
-    const strokeWidth = 14.0;
-    const startAngle = 0.75 * pi; // ~135 degrees
-    const totalSweep = 1.5 * pi;  // ~270 degrees sweep
+    final strokeWidth = (size.width * 0.068).clamp(7.5, 11.0);
+    final radius = (size.width - strokeWidth * 2 - 4) / 2;
+    const startAngle = 0.78 * pi;
+    const totalSweep = 1.44 * pi;
+    final rect = Rect.fromCircle(center: center, radius: radius);
 
-    final bgPaint = Paint()
-      ..color = backgroundColor
+    // Track arc
+    final trackPaint = Paint()
+      ..color = trackColor
       ..strokeWidth = strokeWidth
       ..strokeCap = StrokeCap.round
       ..style = PaintingStyle.stroke;
 
-    canvas.drawArc(
-      Rect.fromCircle(center: center, radius: radius),
-      startAngle,
-      totalSweep,
-      false,
-      bgPaint,
-    );
+    canvas.drawArc(rect, startAngle, totalSweep, false, trackPaint);
 
-    final activePaint = Paint()
-      ..color = activeColor
-      ..strokeWidth = strokeWidth
-      ..strokeCap = StrokeCap.round
-      ..style = PaintingStyle.stroke;
-
+    // Active sweep arc with soft gradient
     final sweepAngle = totalSweep * progress;
-    if (sweepAngle > 0) {
-      canvas.drawArc(
-        Rect.fromCircle(center: center, radius: radius),
-        startAngle,
-        sweepAngle,
-        false,
-        activePaint,
+    if (sweepAngle > 0.01) {
+      final gradient = SweepGradient(
+        startAngle: startAngle,
+        endAngle: startAngle + totalSweep,
+        colors: [
+          activeColor.withOpacity(isDark ? 0.55 : 0.65),
+          activeColor,
+        ],
       );
+
+      final activePaint = Paint()
+        ..shader = gradient.createShader(rect)
+        ..strokeWidth = strokeWidth
+        ..strokeCap = StrokeCap.round
+        ..style = PaintingStyle.stroke;
+
+      canvas.drawArc(rect, startAngle, sweepAngle, false, activePaint);
     }
   }
 
   @override
-  bool shouldRepaint(covariant _GaugePainter oldDelegate) {
-    return oldDelegate.progress != progress || oldDelegate.activeColor != activeColor;
+  bool shouldRepaint(covariant _MinimalGaugePainter oldDelegate) {
+    return oldDelegate.progress != progress ||
+        oldDelegate.activeColor != activeColor ||
+        oldDelegate.trackColor != trackColor;
   }
 }

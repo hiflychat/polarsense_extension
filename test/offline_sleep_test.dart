@@ -319,5 +319,110 @@ void main() {
       expect(analyzed!.session.deepMinutes, greaterThan(60));
       expect(analyzed.session.remMinutes, greaterThan(40));
     });
+
+    test('v2 HMM preserves early-night Deep Sleep even when HR slopes downward by 7 bpm overnight', () {
+      // Realistic night: early HR is ~63 bpm (late meal/load) sloping down to ~55 bpm by 05:30 AM.
+      // Global P10 lands at ~54 bpm near morning, yet genuine Deep Slow-Wave bouts happen in hours 0.5-2.5!
+      final hrSamples = <int>[];
+      const totalEpochs = 900; // 7.5 hours
+      for (int ep = 0; ep < totalEpochs; ep++) {
+        final progress = ep / (totalEpochs - 1);
+        final circadianBase = 64.0 - 7.0 * progress; // Slopes from 64 down to 57 bpm
+        for (int s = 0; s < 30; s++) {
+          if (ep < 24 || ep >= 876) {
+            // Pre-sleep wake & morning wake
+            hrSamples.add((circadianBase + 16.0 + (s % 4)).round());
+          } else if ((ep >= 60 && ep < 180) || (ep >= 300 && ep < 390)) {
+            // Early-night Deep SWS troughs (-4 bpm below local circadian curve, steady)
+            hrSamples.add((circadianBase - 4.0 + (s % 6 == 0 ? 1 : 0)).round());
+          } else if ((ep >= 460 && ep < 550) || (ep >= 700 && ep < 820)) {
+            // Late-night REM bouts (+4 bpm above local curve with phasic oscillation)
+            hrSamples.add((circadianBase + 3.0 + ((s % 6 < 3) ? 6 : 0)).round());
+          } else {
+            // Light sleep riding the circadian baseline
+            hrSamples.add((circadianBase + (s % 5 == 0 ? 1 : 0)).round());
+          }
+        }
+      }
+
+      final analyzed = SleepEngine.analyzeOfflineSamples(
+        sessionId: 'sloping_circadian_test',
+        startTime: DateTime(2026, 12, 12, 23, 30),
+        exerciseData: PolarExerciseData(interval: 1, samples: hrSamples),
+      );
+
+      expect(analyzed, isNotNull);
+      final session = analyzed!.session;
+      final epochs = analyzed.epochs;
+
+      // Must recover substantial Deep Sleep (> 60 min) despite sloping HR curve
+      expect(session.deepMinutes, greaterThan(60));
+      expect(session.remMinutes, greaterThan(45));
+      expect(session.sleepOnsetLatencyMin, greaterThanOrEqualTo(8));
+      expect(session.algorithmVersion, SleepSession.currentAlgorithmVersion);
+
+      // Verify Viterbi prevents impossible direct Wake -> Deep jumps
+      int wakeToDeepJumps = 0;
+      for (int i = 1; i < epochs.length; i++) {
+        if (epochs[i - 1].stage == SleepStage.wake && epochs[i].stage == SleepStage.deep) {
+          wakeToDeepJumps++;
+        }
+      }
+      expect(wakeToDeepJumps, 0);
+    });
+
+    test('SleepEngine.reanalyzeStoredSession silently upgrades legacy v1 records to v2', () {
+      final t0 = DateTime(2026, 12, 10, 23, 30);
+      // Legacy v1 epochs (hrStd=0, hrRange=0) that previously showed only 4 min of Deep
+      // despite clear early-night slow-wave HR troughs.
+      final legacyEpochs = List.generate(720, (i) {
+        final progress = i / 719.0;
+        final circadian = 63.0 - 6.0 * progress;
+        double hr;
+        if (i < 20 || i >= 700) {
+          hr = 78.0;
+        } else if (i >= 60 && i < 200) {
+          hr = circadian - 4.0; // Calm deep trough
+        } else if (i >= 460 && i < 600) {
+          hr = circadian + 4.5 + (i.isEven ? 3.5 : -1.5); // REM phasic wander
+        } else {
+          hr = circadian;
+        }
+        return SleepEpoch(
+          sessionId: 'legacy_v1_night',
+          timestamp: t0.add(Duration(seconds: i * 30)),
+          stage: i >= 100 && i < 108 ? SleepStage.deep : SleepStage.light,
+          meanHr: hr,
+          rmssd: 0.0,
+          movementIndex: 0.005,
+        );
+      });
+
+      final legacySession = SleepSession(
+        id: 'legacy_v1_night',
+        startTime: t0,
+        endTime: t0.add(const Duration(hours: 6)),
+        durationMinutes: 360,
+        wakeMinutes: 20,
+        remMinutes: 40,
+        lightMinutes: 296,
+        deepMinutes: 4,
+        restingHr: 56.0,
+        avgRmssd: 0.0,
+        recoveryScore: 52,
+        dataSource: SleepSession.sourceOfflineHrOnly,
+        algorithmVersion: 1,
+      );
+
+      final upgraded = SleepEngine.reanalyzeStoredSession(
+        existingSession: legacySession,
+        existingEpochs: legacyEpochs,
+      );
+
+      expect(upgraded, isNotNull);
+      expect(upgraded!.session.algorithmVersion, SleepSession.currentAlgorithmVersion);
+      expect(upgraded.session.deepMinutes, greaterThan(45));
+      expect(upgraded.session.remMinutes, greaterThan(30));
+    });
   });
 }
