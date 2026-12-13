@@ -22,39 +22,12 @@ jobs:
           distribution: 'temurin'
           java-version: '17'
 
-      - name: Configure Gradle Mirrors
-        run: |
-          mkdir -p ~/.gradle/init.d
-          cat << 'EOF' > ~/.gradle/init.d/mirror.init.gradle
-          allprojects {
-              buildscript {
-                  repositories {
-                      mavenCentral()
-                      google()
-                      maven { url = uri("https://maven.aliyun.com/repository/public") }
-                  }
-              }
-              repositories {
-                  mavenCentral()
-                  google()
-                  maven { url = uri("https://maven.aliyun.com/repository/public") }
-              }
-          }
-          EOF
-
       - name: Set up Flutter
         uses: subosito/flutter-action@v2
         with:
           flutter-version: '3.47.9'
           channel: 'stable'
           cache: true
-
-      - name: Patch Flutter Tool Gradle Repositories
-        run: |
-          if [ -d "$FLUTTER_ROOT/packages/flutter_tools/gradle" ]; then
-            find "$FLUTTER_ROOT/packages/flutter_tools/gradle" -type f -name "*.kts" -exec sed -i 's|mavenCentral()|mavenCentral()\n        maven("https://maven.aliyun.com/repository/public")|g' {} +
-            echo "Added Aliyun mirror as secondary fallback alongside mavenCentral()"
-          fi
 
       - name: Get Dependencies
         run: flutter pub get
