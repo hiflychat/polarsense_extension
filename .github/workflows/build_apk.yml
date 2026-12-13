@@ -29,25 +29,15 @@ jobs:
           allprojects {
               buildscript {
                   repositories {
-                      all { ArtifactRepository repo ->
-                          if (repo instanceof MavenArtifactRepository) {
-                              def u = repo.url.toString()
-                              if (u.contains("repo.maven.apache.org") || u.contains("repo1.maven.org")) {
-                                  repo.url = uri("https://maven.aliyun.com/repository/public")
-                              }
-                          }
-                      }
+                      mavenCentral()
+                      google()
+                      maven { url = uri("https://maven.aliyun.com/repository/public") }
                   }
               }
               repositories {
-                  all { ArtifactRepository repo ->
-                      if (repo instanceof MavenArtifactRepository) {
-                          def u = repo.url.toString()
-                          if (u.contains("repo.maven.apache.org") || u.contains("repo1.maven.org")) {
-                              repo.url = uri("https://maven.aliyun.com/repository/public")
-                          }
-                      }
-                  }
+                  mavenCentral()
+                  google()
+                  maven { url = uri("https://maven.aliyun.com/repository/public") }
               }
           }
           EOF
@@ -62,8 +52,8 @@ jobs:
       - name: Patch Flutter Tool Gradle Repositories
         run: |
           if [ -d "$FLUTTER_ROOT/packages/flutter_tools/gradle" ]; then
-            find "$FLUTTER_ROOT/packages/flutter_tools/gradle" -type f \( -name "*.kts" -o -name "*.gradle" \) -exec sed -i 's|mavenCentral()|maven("https://maven.aliyun.com/repository/public")|g' {} +
-            echo "Patched Flutter tools Gradle repositories to Aliyun mirror"
+            find "$FLUTTER_ROOT/packages/flutter_tools/gradle" -type f -name "*.kts" -exec sed -i 's|mavenCentral()|mavenCentral()\n        maven("https://maven.aliyun.com/repository/public")|g' {} +
+            echo "Added Aliyun mirror as secondary fallback alongside mavenCentral()"
           fi
 
       - name: Get Dependencies
