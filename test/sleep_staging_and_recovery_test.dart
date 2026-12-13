@@ -222,8 +222,8 @@ void main() {
   group('SleepDiagnosticsAnalyzer Tests', () {
     test('Identifies elevated 1st-half HR and subtle motion attribution when Deep is low', () {
       final t0 = DateTime(2026, 11, 15, 23, 30);
-      final epochs = List.generate(120, (i) {
-        final firstHalf = i < 60;
+      final epochs = List.generate(480, (i) {
+        final firstHalf = i < 240;
         return SleepEpoch(
           sessionId: 'diag_test',
           timestamp: t0.add(Duration(seconds: i * 30)),
@@ -237,11 +237,11 @@ void main() {
       final session = SleepSession(
         id: 'diag_test',
         startTime: t0,
-        endTime: t0.add(const Duration(minutes: 60)),
-        durationMinutes: 60,
+        endTime: t0.add(const Duration(minutes: 240)),
+        durationMinutes: 240,
         wakeMinutes: 0,
         remMinutes: 0,
-        lightMinutes: 58,
+        lightMinutes: 238,
         deepMinutes: 2,
         restingHr: 58.0,
         avgRmssd: 38.0,
