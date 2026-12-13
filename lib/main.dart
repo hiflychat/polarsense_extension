@@ -20,19 +20,19 @@ void main() async {
   // Custom ErrorWidget to prevent blank white screens on runtime errors
   ErrorWidget.builder = (FlutterErrorDetails details) {
     return Material(
-      color: AppPalette.dark.bg,
+      color: AppPalette.darkPalette.bg,
       child: Center(
         child: Padding(
           padding: const EdgeInsets.all(24.0),
           child: Column(
             mainAxisSize: MainAxisSize.min,
             children: [
-              Icon(Icons.info_outline_rounded, color: AppPalette.dark.recoveryModerate, size: 44),
+              Icon(Icons.info_outline_rounded, color: AppPalette.darkPalette.recoveryModerate, size: 44),
               const SizedBox(height: 16),
               Text(
                 'Notice / 提示',
                 style: TextStyle(
-                  color: AppPalette.dark.textPrimary,
+                  color: AppPalette.darkPalette.textPrimary,
                   fontSize: 17,
                   fontWeight: FontWeight.w700,
                 ),
@@ -41,7 +41,7 @@ void main() async {
               Text(
                 details.exceptionAsString(),
                 textAlign: TextAlign.center,
-                style: TextStyle(color: AppPalette.dark.textSecondary, fontSize: 12),
+                style: TextStyle(color: AppPalette.darkPalette.textSecondary, fontSize: 12),
                 maxLines: 4,
                 overflow: TextOverflow.ellipsis,
               ),

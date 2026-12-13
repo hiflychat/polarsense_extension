@@ -57,7 +57,7 @@ class AppPalette {
     return recoveryLow;
   }
 
-  static const AppPalette dark = AppPalette(
+  static const AppPalette darkPalette = AppPalette(
     brightness: Brightness.dark,
     bg: Color(0xFF090C12),
     surface: Color(0xFF121722),
@@ -79,7 +79,7 @@ class AppPalette {
     recoveryLow: Color(0xFFFB7185),
   );
 
-  static const AppPalette light = AppPalette(
+  static const AppPalette lightPalette = AppPalette(
     brightness: Brightness.light,
     bg: Color(0xFFF4F6FA),
     surface: Color(0xFFFFFFFF),
@@ -126,7 +126,7 @@ class AppTheme {
 
   static AppPalette of(BuildContext context) {
     final brightness = Theme.of(context).brightness;
-    return brightness == Brightness.dark ? AppPalette.dark : AppPalette.light;
+    return brightness == Brightness.dark ? AppPalette.darkPalette : AppPalette.lightPalette;
   }
 
   static Color getRecoveryColor(int score, {BuildContext? context}) {
@@ -137,8 +137,8 @@ class AppTheme {
     return recoveryLow;
   }
 
-  static ThemeData get darkTheme => _buildTheme(AppPalette.dark);
-  static ThemeData get lightTheme => _buildTheme(AppPalette.light);
+  static ThemeData get darkTheme => _buildTheme(AppPalette.darkPalette);
+  static ThemeData get lightTheme => _buildTheme(AppPalette.lightPalette);
 
   static ThemeData _buildTheme(AppPalette p) {
     final isDark = p.isDark;
